@@ -1,0 +1,17 @@
+name: Question
+description: Something unclear, not a bug.
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [README](https://github.com/omarma/ttt-ps1#readme) says what you need and how to make the disc. [SACRIFICES.md](https://github.com/omarma/ttt-ps1/blob/main/SACRIFICES.md) says why it differs from the arcade.
+
+        Questions about where to find a ROM, a disc or a BIOS are closed.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true

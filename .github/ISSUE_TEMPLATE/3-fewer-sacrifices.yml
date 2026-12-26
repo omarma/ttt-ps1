@@ -1,0 +1,50 @@
+name: Fewer sacrifices
+description: You found an optimisation that brings back something listed in SACRIFICES.md.
+title: "[Optimisation] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for people who have **something to propose**: code, a measurement, or a precise method. A wish without a way to do it ("make it 60 fps", "bring back the 3D stages") will be closed.
+
+        What to know before starting is in [Help make fewer sacrifices](https://github.com/omarma/ttt-ps1#help-make-fewer-sacrifices).
+
+        **Do not attach game files**, nor data taken from them.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before opening
+      options:
+        - label: I have a method, not only a wish.
+          required: true
+        - label: It runs on a standard PS1 (2 MB of memory, normal processor speed, normal CD drive).
+          required: true
+  - type: textarea
+    id: line
+    attributes:
+      label: Which sacrifice
+      description: Copy the line of SACRIFICES.md that would change.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: How
+      description: What you change, and in which files. A link to your branch or pull request is best.
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Before and after
+      description: The gain in numbers (frames, bytes, seconds), how it was measured, and where (console, or emulator and its settings). Write "not measured yet" if so.
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: What it costs
+      description: Memory, processor time, room on the disc, or something else that gets worse.
+    validations:
+      required: true

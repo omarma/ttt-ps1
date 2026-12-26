@@ -1,0 +1,24 @@
+# Routines of the arcade program that the PS1 version keeps as they are: hand-written code (GTE), and the versions that
+# Namco put in place of a few library functions. tools/arcade_program.py takes their code from game.bin.
+# Columns: name, address, size, then INSTRUCTION=SYMBOL for each instruction that holds half of an address
+func_8010D5B0	8010D5B0	14
+mat_rot_zyx	8010D5C4	114	8010D5D0=sin_table	8010D5D4=sin_table
+shadow_vertices_project	8010DB18	8C
+fighter_shadow_fill	8010DBA4	F0
+vec_project_point	8010E8E8	2C
+vec_project_list	8010E938	164
+func_8010EA9C	8010EA9C	50
+stack_pointer_get	80122B0C	8
+isqrt_lzcs	80122B88	64	80122BC4=func_80122BEC	80122BCC=func_80122BEC
+func_80122BEC	80122BEC	2D8
+func_80154B34	80154B34	90
+mat3_scale_add	8015E3B4	EC
+func_8018666C	8018666C	10
+SetRCnt	8018668C	9C	801866A4=D_8022B09C	801866A8=D_8022B09C	8018670C=D_8022B09C	80186710=D_8022B09C
+GetRCnt	80186728	38	80186738=D_8022B09C	8018673C=D_8022B09C
+StartRCnt	80186760	30	80186764=D_8022B098	80186768=D_8022B098	80186770=D_8022B0A0	80186778=D_8022B0A0
+StopRCnt	80186790	34	80186798=D_8022B098	8018679C=D_8022B0A0	801867A0=D_8022B098	801867A8=D_8022B0A0
+ResetRCnt_maybe	801867C4	38	801867D4=D_8022B09C	801867D8=D_8022B09C
+ChangeClearPAD	801867FC	8
+counters_end	80186804	28
+_96_remove	80191B2C	10

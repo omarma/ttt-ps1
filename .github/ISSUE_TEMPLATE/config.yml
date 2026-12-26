@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Slower, blurrier or missing something? Read this first
+    url: https://github.com/omarma/ttt-ps1/blob/main/SACRIFICES.md
+    about: The list of what the PS1 version gives up on purpose. What is in it is known and is not a bug.
+  - name: All issues, open and closed
+    url: https://github.com/omarma/ttt-ps1/issues?q=is%3Aissue
+    about: Search here first, and add to an existing issue rather than opening a new one.

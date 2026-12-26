@@ -1,0 +1,114 @@
+"""Overlays: the code of the menus and screens leaves the memory during the fights.
+
+config/overlays.tsv gives the overlay of a function; "-" is for a function of the arcade that the PS1 version never
+reaches, which is not linked. Everything else is resident. All the overlays are linked at the same address,
+`ovl_slot_START`, and ovl_load (src/port/ovl.c) reads one when it is needed:
+  - in the assembler source of the compiler, `Plan.arrange` moves the functions of the overlay X to the section .ovl.X
+    and renames them NAME__ovl. Inside the overlay, calls go straight to that name;
+  - everybody else calls NAME, a resident stub (`Plan.stubs`) that loads the overlay if it is not there, then jumps.
+The files of src/port do the same by hand, with a section attribute and the __ovl names.
+"""
+import re
+
+FUNCTION = re.compile(r"^\t\.align\t2\n(?:\t\.globl\t\w+\n)?\t\.ent\t(\w+)\n.*?^\t\.end\t\1\n", re.M | re.S)
+KEPT_ROUTINE = re.compile(r'^\t\.text\n(?:\t\.[^\n]*\n)*\.include "[^"]*/(\w+)\.s"\n(?:\t\.set[^\n]*\n)*', re.M)
+JUMP_TABLE = re.compile(r"^\t\.rdata\n(?:\t\.align\t2\n)+(\$L\d+):\n((?:\t\.word\t\$L\d+\n)+)", re.M)
+CLONE = re.compile(r"\b([A-Za-z_]\w*)\.(constprop|part|isra|cold|localalias)(?:\.(\d+))?\b")
+WORD = re.compile(r"(?<!\.table\.)\b[A-Za-z_]\w*")     # but not in the name of a section
+NOT_LINKED = "-"
+SECTOR = 2048
+
+
+def clean(text):
+    """The compiler's output without what the linker or the assembler cannot take: options that the command line gives
+    already, sizes (`.size` breaks when a function changes section), and dots in the names of cloned functions."""
+    text = re.sub(r"^\s*(?:\.module|\.size|\.set\s+nomi).*\n", "", text, flags=re.M)
+    return CLONE.sub(lambda m: "__".join([m[1], m[2]]) + (f"_{m[3]}" if m[3] else ""), text)
+
+
+def name_jump_tables(text):
+    """One section per jump table, .rodata.table.FUNCTION.N, in the order in which the function uses them: the linker
+    script places each of them."""
+    def function(m):
+        body, name = m[0], m[1]
+        labels = sorted((t[1] for t in JUMP_TABLE.finditer(body)), key=lambda label: body.index(f"%hi({label})"))
+        section = {label: f'\t.section\t.rodata.table.{name}.{k},"a",@progbits\n' for k, label in enumerate(labels)}
+        body = JUMP_TABLE.sub(lambda t: f"{section[t[1]]}\t.align\t2\n{t[1]}:\n{t[2]}", body)
+        return "".join(section.values()) + "\t.text\n" * bool(section) + body
+    return FUNCTION.sub(function, text)
+
+
+class Plan:
+    def __init__(self, path):
+        with open(path, encoding="utf-8") as f:
+            rows = [line.split() for line in f if line.strip() and not line.startswith("#")]
+        self.overlay = {name: overlay for name, overlay in rows}
+        self.overlays = sorted(set(self.overlay.values()) - {NOT_LINKED})
+        self.removed = set()        # functions of the sources that are not linked
+        self.uses = {}              # function -> names that its code contains
+
+    def arrange(self, text):
+        """The assembler source of a unit, its functions in the sections of their overlays."""
+        text = KEPT_ROUTINE.sub(self._kept_routine, text)
+        return FUNCTION.sub(self._function, text)
+
+    def _kept_routine(self, m):
+        if self.overlay.get(m[1]) != NOT_LINKED:
+            return m[0]
+        self.removed.add(m[1])
+        return ""
+
+    def _function(self, m):
+        body, name = m[0], m[1]
+        overlay = self.overlay.get(name)
+        self.uses[name] = set(WORD.findall(body)) - {name}
+        if overlay is None:
+            return body
+        if overlay == NOT_LINKED:
+            self.removed.add(name)
+            section = ".not_linked"
+            body = re.sub(rf"\b{name}\b", f"{name}__removed", body)
+            body = body.replace("\t.section\t.rodata.table.", "\t.section\t.not_linked.table.")
+        else:
+            section = f".ovl.{overlay}"
+            body = WORD.sub(lambda w: w[0] + "__ovl" if self.overlay.get(w[0]) == overlay else w[0], body)
+        section = f'\t.section\t{section},"ax",@progbits\n'
+        return section + body.replace("\t.text\n", section) + "\t.text\n"
+
+    def check(self):
+        """No code of an overlay may lead to a function of another one, even through resident functions: the second
+        would replace the first, which is still running."""
+        for start, home in self.overlay.items():
+            path = {start: None} if home != NOT_LINKED else {}
+            pending = list(path)
+            while pending:
+                name = pending.pop()
+                for used in sorted(self.uses.get(name, ())):
+                    overlay = self.overlay.get(used)
+                    if used in path or used not in self.uses or overlay == NOT_LINKED:
+                        continue
+                    path[used] = name
+                    if overlay not in (None, home):
+                        chain = [used]
+                        while path[chain[-1]]:
+                            chain.append(path[chain[-1]])
+                        raise SystemExit(f"overlay {home} needs overlay {overlay}: {' < '.join(chain)}")
+                    if overlay is None:
+                        pending.append(used)
+
+    def stubs(self, objects):
+        """Assembler source of the resident stubs, and of the tables of src/port/ovl.c. objects: every linked Elf."""
+        used = set().union(*(o.undefined() for o in objects))
+        defined = {s.name for o in objects for s in o.symbols if s.section}
+        called = [(overlay, name) for overlay in self.overlays for name, o in sorted(self.overlay.items())
+                  if o == overlay and name in used and f"{name}__ovl" in defined]
+        out = ["\t.set noreorder", "\t.text"]
+        for index, (_, name) in enumerate(called):
+            out += [f"\t.globl {name}", f"{name}:", "\tj ovl_enter", f"\taddiu $24, $0, {index}"]
+        out += ["\t.data", "\t.globl ovl_n_ent", f"ovl_n_ent: .word {len(called)}", "\t.globl ovl_ent", "ovl_ent:"]
+        out += [f"\t.word {self.overlays.index(overlay)}, {name}__ovl" for overlay, name in called]
+        out += ["\t.globl ovl_n", f"ovl_n: .word {len(self.overlays)}", "\t.globl ovl_tab", "ovl_tab:"]
+        out += [f"\t.word ovl_{overlay}_offset, ovl_{overlay}_size" for overlay in self.overlays]
+        # the name that src/port/cdrom.c looks for in the disc's list; only its start counts
+        out += ["\t.globl ovl_file", 'ovl_file: .asciz "ttt-ovl-portage-port-anim-curves-port-cd.bin"']
+        return "\n".join(out) + "\n"

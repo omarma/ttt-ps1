@@ -1,0 +1,73 @@
+name: Installer problem
+description: The installer does not start, refuses your files or stops, or the disc it made does not start.
+title: "[Installer] "
+labels: ["installer"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The installer needs **both** games: the arcade ROM of Tekken Tag Tournament and a Tekken 3 PlayStation disc. The versions it accepts are in [What you need](https://github.com/omarma/ttt-ps1#what-you-need). Extract the whole ZIP before opening it.
+
+        **Do not attach game files**, and do not ask where to find them: such issues are closed. If the installer refuses a file, copy its message.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before opening
+      options:
+        - label: I extracted the whole ZIP, and my two games are versions listed in the README.
+          required: true
+        - label: I searched the open and closed issues, and it is not already reported.
+          required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - macOS (Apple processor)
+        - macOS (Intel processor)
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where it fails
+      options:
+        - The installer does not open
+        - It refuses the arcade ROM
+        - It refuses the Tekken 3 disc
+        - It stops while making the disc
+        - The disc is made but does not start in an emulator
+        - The disc is made but does not start on a console
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: Version
+      options:
+        - v1.0.0 (latest release)
+        - From the source code (give the commit below)
+        - I don't know
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Exact message
+      description: The text shown by the installer, or a screenshot.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste `TTT-PS1 log.txt`, written in the folder chosen for the disc. It may show the name of your user folder.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: System version, antivirus, where the folder is, and for a disc that does not start the console model or the emulator.

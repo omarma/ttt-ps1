@@ -1,0 +1,112 @@
+name: Bug in game
+description: Something goes wrong while playing, and it is not in the list of known sacrifices.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Read this first: what the PS1 cannot do is already known
+        The arcade board is faster and has twice the memory, so this version gives things up on purpose. They are all listed, with measurements, in **[SACRIFICES.md](https://github.com/omarma/ttt-ps1/blob/main/SACRIFICES.md)**. **These are not bugs, and reports about them will be closed:**
+
+        - **Speed**: slower than the arcade, about 88% on a real console.
+        - **Loading**: about 18 seconds before each fight on a real console, and a pause between rounds when Mokujin, Tetsujin or Unknown changes style.
+        - **Arenas**: a blurrier picture around the arena instead of 3D scenery; nothing moves in it; no snow, storm or lightning; simpler floors.
+        - **Fighters**: hands with two poses, fewer polygons on some heads, limbs slightly off, no ghost wolf for Unknown.
+        - **Sound**: rougher effects and voices, music that stops while loading, no music in the credits.
+        - **Heavy teams**, mostly with King: duller sound, sometimes a dark arena with only the floor lit.
+        - **Character select**: portraits only, no fighters in 3D.
+
+        You know how to bring one of them back? That is welcome: use **Fewer sacrifices** instead.
+
+        **Do not attach game files.** Never upload your ROM, your Tekken 3 disc or the disc image you made. Videos and screenshots only.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before opening
+      options:
+        - label: I read SACRIFICES.md, and what I report is not in it.
+          required: true
+        - label: I searched the open and closed issues, and it is not already reported.
+          required: true
+  - type: textarea
+    id: closest
+    attributes:
+      label: Closest line in SACRIFICES.md
+      description: Copy the line that is closest to what you saw, and say what is different or much worse. Write "none" if nothing comes close.
+      placeholder: |
+        "Floor: 64 × 64 tiles → 32 × 32 in stage 2"
+        But here the floor of stage 2 disappears completely after a tag.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of problem
+      options:
+        - Crash, freeze or black screen
+        - Move, hit, damage or tag that does not work as on the arcade
+        - Picture (something missing or broken that is not in SACRIFICES.md)
+        - Sound or music (missing or wrong, not in SACRIFICES.md)
+        - Menus, controls or vibration
+        - Memory card
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: Version
+      options:
+        - v1.0.0 (latest release)
+        - Built from the source code (give the commit below)
+        - I don't know
+    validations:
+      required: true
+  - type: dropdown
+    id: machine
+    attributes:
+      label: Where you play
+      options:
+        - Real console
+        - DuckStation
+        - Another emulator (say which below)
+    validations:
+      required: true
+  - type: input
+    id: machine_details
+    attributes:
+      label: Console model or emulator version
+      description: For a console, also how it starts the disc. For an emulator, any setting changed from the default ones (overclocking, renderer, fast loading).
+      placeholder: "SCPH-102, CD-R at 16x  /  DuckStation 0.1, default settings"
+    validations:
+      required: true
+  - type: input
+    id: fight
+    attributes:
+      label: Teams and stage
+      description: The four fighters, who plays each side, and the stage. Write "not in a fight" if it is elsewhere.
+      placeholder: "P1 Jin + Heihachi vs CPU Michelle + Julia, first stage"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How it happens
+      description: Step by step from the title screen, with the buttons pressed. Say if it happens every time.
+      placeholder: |
+        1. Arcade mode, Jin and Heihachi.
+        2. Tag while the opponent is in the air.
+        3. The screen stays black, the music goes on. 3 times out of 3.
+    validations:
+      required: true
+  - type: textarea
+    id: arcade
+    attributes:
+      label: What the arcade game does
+      description: The same situation on the arcade or in MAME, if you know. The bugs of the arcade game are kept.
+  - type: textarea
+    id: media
+    attributes:
+      label: Video or screenshot
+      description: Drag a file here or paste a link. Not required, but it often settles the question in one look.

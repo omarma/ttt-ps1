@@ -1,0 +1,23 @@
+# SHA-1 of the files made on the way, the same for every accepted version of the two games (installer/pipeline.py).
+0311316d70f1db3054bb09e73a754bda57bfc944 bankedroms.bin
+966afeaffacce5e44f1effb77eb598bd814f476a game.bin
+481c3f86b7fd717b1d3f957cb83f6407e7dfd467 h8.bin
+907ea6c80d0ba4e1eb93d71a002051fa8a8d6140 maincpu.bin
+0d58b4481e69e6a63fd614288149592e7c7d6378 OVL.BIN
+b3cd9c98ef963c6015ca91402a99683925aa8b6f PROGRAM.EXE
+70a6813d505cb89022411a1a045033e7dd67aac8 RANGE.BIN
+01c5b579e37d742589e7aeeb4577454fb3e1cb83 ttt-animc.bin
+65a17c96e5d2874f9bf1fe1e58d7ed898f0f0c36 ttt-anims.bin
+05f20a6deab7489f9435d4067975650334b073f6 ttt-banked.bin
+b7186797eb8e2b57314954f1534a56c6b2bb1818 ttt-camera.bin
+2396a84cd95eb93a8447c26474d707c62988d674 ttt-floors.bin
+2a38e92ba0d4f33554942e961fde84493efb66eb ttt-models.bin
+61540d86c8c894c1b8db821cde6b621bf32ff30d ttt-moves.bin
+ef3967e995383404228223bd9868f5f3ccd87ce1 ttt-moveset.bin
+f4d674809380428c1e447a9a42682d93c441b92a ttt-movie.xa
+91b9e800f025781c853089e810f93286d2811138 ttt-music.xa
+1d5e60f3e1b7913fd848aa4157f2f9917d5f837d ttt-sounds.bin
+0f6e3384f20528bc18d9f39d508a9e3e2ad30096 ttt-video.bin
+5beebec223cfd8891ae8f15210cf9690c2cb07ff TTT.EXE
+97595202153f7b21e8c6b8a51e3e28c28a83fdd5 wave.bin
+e74d27bf6dad3aac7774ab355a05d0ef7b20ac58 disc.bin

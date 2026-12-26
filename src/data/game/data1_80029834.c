@@ -1,0 +1,21 @@
+/* The arcade program's data from 80029834 to 80029B68, in its order. FROM_ROM(address, size): the value is read
+   from the arcade program when this one is built. */
+#include "data.h"
+
+char D_80029834[13] = FROM_ROM(0x80029834, 0xd);
+char D_80029844[12] = FROM_ROM(0x80029844, 0xc);
+char D_80029850[13] = FROM_ROM(0x80029850, 0xd);
+char D_80029860[19] = FROM_ROM(0x80029860, 0x13);
+char D_80029874[19] = FROM_ROM(0x80029874, 0x13);
+char D_80029888[18] = FROM_ROM(0x80029888, 0x12);
+char D_8002989C[16] = FROM_ROM(0x8002989C, 0x10);
+char D_800298AC[14] = FROM_ROM(0x800298AC, 0xe);
+char D_800298BC[29] = FROM_ROM(0x800298BC, 0x1d);
+char D_800298DC[42] = FROM_ROM(0x800298DC, 0x2a);
+char D_80029908[29] = FROM_ROM(0x80029908, 0x1d);
+char D_80029928[42] = FROM_ROM(0x80029928, 0x2a);
+char D_80029954[13] = FROM_ROM(0x80029954, 0xd);
+s32 D_80029964[4] = FROM_ROM(0x80029964, 0x10);
+s32 D_80029974[4] = FROM_ROM(0x80029974, 0x10);
+s8 D_80029984[380] = FROM_ROM(0x80029984, 0x17c);
+u32 D_80029B00[26] = FROM_ROM(0x80029B00, 0x68);

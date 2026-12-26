@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.wasm binary
+*.patch binary
+*.gz binary
+*.ico binary

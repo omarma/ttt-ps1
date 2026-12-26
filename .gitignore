@@ -1,0 +1,19 @@
+# made by the installer and the build
+/disc/
+/build/
+/build.ini
+/.venv/
+__pycache__/
+
+# games, console and development kit: never in the repository
+*.zip
+*.bin
+*.cue
+*.iso
+*.img
+*.chd
+*.exe
+*.EXE
+*.lib
+*.obj
+*.o

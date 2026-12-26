@@ -1,0 +1,30 @@
+# Changes in the library modules that config/ttt.ld links. Offsets are in the .text section of the module.
+#   MODULE  remove     START END             functions that the program does not use
+#   MODULE  immediate  OLD NEW  OFFSETS      another 16-bit operand in the instructions there
+#   MODULE  name       OFFSET NAME           a name for a private function that src/ calls
+LIBGPU/SYS	immediate	3F 7	2174 2374 23A4 2450 252C 260C 2840 2984
+LIBGPU/SYS	immediate	1800 300	26E8
+LIBGPU/SYS	name	1B44 func_80189950
+LIBGPU/SYS	name	2078 _cwc
+LIBC2/PUTCHAR	remove	138 260
+LIBC2/SETJMP	remove	3C 80
+LIBETC/INTR	remove	C4 17C
+LIBETC/VMODE	remove	0 14
+LIBGPU/SYS	remove	1D0 274
+LIBGPU/SYS	remove	284 2E4
+LIBGPU/SYS	remove	914 970
+LIBGPU/SYS	remove	AA0 B78
+LIBGPU/SYS	remove	10A4 1108
+LIBGPU/SYS	remove	1188 13C0
+LIBGPU/SYS	remove	2AC8 2CA0
+LIBGPU/SYS	remove	2DE4 2EE0
+LIBGPU/TMD	remove	74 35C
+LIBGPU/TMD	remove	474 1880
+LIBGS/GS_115	remove	14C 2C0
+LIBGS/MATRIX	remove	0 21C
+LIBGS/MATRIX	remove	31C 3C0
+LIBGTE/COR_03	remove	0 A0
+LIBGTE/MSC02	remove	0 8C
+LIBGTE/MSC02	remove	1C0 2B0
+LIBGTE/SMP_00	remove	0 144
+LIBGTE/SMP_00	remove	19C 1F4
