@@ -23,7 +23,8 @@ version gives up for that is listed, with measurements, in [SACRIFICES.md](SACRI
 
 1. **Tekken Tag Tournament, arcade version**, as a MAME ROM archive (`.zip`). Accepted: World C1 (`tektagt`,
    `tektagtc1a`), US C1 (`tektagtuc1`), US B (`tektagtub`), Japan C1 (`tektagtjc1`). If the archive of a version only holds
-   the chips that differ, use one that holds them all.
+   the chips that differ, put `tektagt.zip` in the same folder: the installer takes the others from it. The game made
+   is the same with any of them.
 2. **Tekken 3, PlayStation disc**, as an image: `.cue`, `.bin` or `.iso`. Accepted: USA (SLUS-00402), Europe (SCES-01237),
    Japan (SLPS-01300, both versions).
 3. A computer with Windows, Linux or macOS (64 bits), 1.6 GB of free space, and a few minutes.

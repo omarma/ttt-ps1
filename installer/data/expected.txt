@@ -1,8 +1,10 @@
 # SHA-1 of the files made on the way, the same for every accepted version of the two games (installer/pipeline.py).
+# Two numbers after a name: first byte and count of a part left out. It is the sector of the program chips that holds the
+# dates and the region of the arcade version; the game never reads it from the disc.
 0311316d70f1db3054bb09e73a754bda57bfc944 bankedroms.bin
 966afeaffacce5e44f1effb77eb598bd814f476a game.bin
 481c3f86b7fd717b1d3f957cb83f6407e7dfd467 h8.bin
-907ea6c80d0ba4e1eb93d71a002051fa8a8d6140 maincpu.bin
+00050587150b40290326cd3d00bdb1acb14be3ec maincpu.bin 0x20000 0x800
 0d58b4481e69e6a63fd614288149592e7c7d6378 OVL.BIN
 b3cd9c98ef963c6015ca91402a99683925aa8b6f PROGRAM.EXE
 70a6813d505cb89022411a1a045033e7dd67aac8 RANGE.BIN
@@ -20,4 +22,4 @@ f4d674809380428c1e447a9a42682d93c441b92a ttt-movie.xa
 0f6e3384f20528bc18d9f39d508a9e3e2ad30096 ttt-video.bin
 5beebec223cfd8891ae8f15210cf9690c2cb07ff TTT.EXE
 97595202153f7b21e8c6b8a51e3e28c28a83fdd5 wave.bin
-e74d27bf6dad3aac7774ab355a05d0ef7b20ac58 disc.bin
+09b776e9e9d1cf76c355969714e810790829bd36 disc.bin 0x532dc10 0x930

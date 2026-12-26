@@ -43,14 +43,18 @@ class Stop(Exception):
 
 
 def expected():
-    """{file: SHA-1} of what the steps make, the same for every accepted version of the two games."""
+    """{file: (SHA-1, bytes left out: first, count)} of what the steps make, for every accepted version of the two games."""
     lines = (DATA / "expected.txt").read_text(encoding="utf-8").splitlines()
-    return dict(reversed(line.split()) for line in lines if line and not line.startswith("#"))
+    lines = [line.split() for line in lines if line and not line.startswith("#")]
+    return {name: (digest, *(int(n, 0) for n in left_out or ("0", "0"))) for digest, name, *left_out in lines}
 
 
-def sha1(path):
+def sha1(path, first, count):
+    """SHA-1 of a file without the `count` bytes from `first`."""
     h = hashlib.sha1()
     with open(path, "rb") as f:
+        h.update(f.read(first))
+        f.seek(count, 1)
         while block := f.read(1 << 20):
             h.update(block)
     return h.hexdigest()
@@ -96,7 +100,8 @@ def build(arcade, tekken3, output, report, keep_work=False):
             print(f"  {time.time() - start:.1f} s", flush=True)
             # the stages step adds to the file of the floors
             for file in [f for f in wanted if (work / f).is_file() and (name, f) != ("floors", "ttt-floors.bin")]:
-                if sha1(work / file) != wanted.pop(file):
+                digest, *left_out = wanted.pop(file)
+                if sha1(work / file, *left_out) != digest:
                     different.append(file)
                     print(f"  {file} is not the expected one", flush=True)
             done += share

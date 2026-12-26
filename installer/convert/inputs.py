@@ -7,6 +7,9 @@ Accepted, recognised by their content (CRC-32) and not by their file names:
     Tekken 3, PlayStation, for Dr. Bosconovitch and Gon: USA, Europe, Japan (both versions). The data of the two
     characters is the same, at other places on the disc.
 
+MAME keeps in the archive of a version only the chips that differ from `tektagt`: those missing are taken from the
+archives named tektagt*.zip next to it.
+
 Refused: Japan B and Japan A3, whose older program has other tables at other places.
 """
 import re
@@ -55,7 +58,8 @@ TEKKEN3 = {
     "SLPS_013.00": (("SLPS-01300", "Japan", 0x1d24c0ad, 0xb0745980), ("SLPS-01300", "Japan, Rev 1", 0xa17e6857, 0x11e27494)),
 }
 NEED_ARCADE = """The port needs the arcade version of Tekken Tag Tournament, as a MAME archive (.zip): World C1, US C1, US B or
-Japan C1 (tektagt, tektagtc1a, tektagtuc1, tektagtub, tektagtjc1), with its data chips."""
+Japan C1 (tektagt, tektagtc1a, tektagtuc1, tektagtub, tektagtjc1). If your archive only holds the chips of its version,
+put the archive of the World version, tektagt.zip, in the same folder."""
 NEED_TEKKEN3 = """Dr. Bosconovitch and Gon come from the PlayStation disc of Tekken 3: USA (SLUS-00402), Europe (SCES-01237) or
 Japan (SLPS-01300), as an image (.cue, .bin or .iso)."""
 
@@ -73,13 +77,17 @@ class Arcade:
     def __init__(self, path, version, chips, members):
         self.path, self.version, self.chips, self.members = path, version, chips, members
 
+    def _part(self, crc):
+        path, member = self.members[crc]
+        with zipfile.ZipFile(path) as z:
+            return z.read(member)
+
     def read(self, name):
-        with zipfile.ZipFile(self.path) as z:
-            part = lambda crc: z.read(self.members[crc])
-            how = self.chips[name]
-            if isinstance(how, int):
-                return part(how)
-            data = part(how[0])[how[1]] if isinstance(how[1], slice) else part(how[0]) + part(how[1])
+        how = self.chips[name]
+        if isinstance(how, int):
+            return self._part(how)
+        first = self._part(how[0])
+        data = first[how[1]] if isinstance(how[1], slice) else first + self._part(how[1])
         if name == ODD_BYTE[0]:
             data = data[:ODD_BYTE[1]] + bytes([ODD_BYTE[2]]) + data[ODD_BYTE[1] + 1:]
         if zlib.crc32(data) != DATA[name]:
@@ -87,27 +95,15 @@ class Arcade:
         return data
 
 
-def check_arcade(path):
-    """The archive as an Arcade. Stops on anything that is not accepted."""
-    path = Path(path)
-    if not path.is_file():
-        raise WrongFile(path, "File not found.", NEED_ARCADE)
-    try:
-        with zipfile.ZipFile(path) as z:
-            members = {i.CRC: i.filename for i in z.infolist() if i.file_size}
-    except (zipfile.BadZipFile, OSError):
-        raise WrongFile(path, "Not a readable .zip archive. A disc image (PlayStation 2 version) cannot be used.",
-                           NEED_ARCADE) from None
-    sets = [g for g, (_, *program) in ARCADE.items() if all(c in members for c in program)]
-    if not sets:
-        if {Path(n).name for n in members.values()} & {*PROGRAM, *DATA}:
-            raise WrongFile(path, "The program chips are missing, damaged or modified.", NEED_ARCADE)
-        raise WrongFile(path, "No known version of Tekken Tag Tournament in this archive.", NEED_ARCADE)
-    if sets[0] in OLDER:
-        raise WrongFile(path, f"Found: Tekken Tag Tournament ({ARCADE[sets[0]][0]}), MAME set {sets[0]}. "
-                           "This older version of the program cannot be used.", NEED_ARCADE)
-    version, *program = ARCADE[sets[0]]
-    chips, missing = dict(zip(PROGRAM, program)), []
+def _members(path):
+    """{CRC-32: (archive, name in it)}"""
+    with zipfile.ZipFile(path) as z:
+        return {i.CRC: (path, i.filename) for i in z.infolist() if i.file_size}
+
+
+def _find_data(members):
+    """(where each data chip is, as in Arcade.chips; names of those missing)"""
+    chips, missing = {}, []
     for name, crc in DATA.items():
         split = SPLIT.get(name)
         if crc in members:
@@ -116,10 +112,42 @@ def check_arcade(path):
             chips[name] = split
         else:
             missing.append(name)
+    return chips, missing
+
+
+def check_arcade(path):
+    """The archive as an Arcade. Stops on anything that is not accepted."""
+    path = Path(path)
+    if not path.is_file():
+        raise WrongFile(path, "File not found.", NEED_ARCADE)
+    try:
+        members = _members(path)
+    except (zipfile.BadZipFile, OSError):
+        raise WrongFile(path, "Not a readable .zip archive. A disc image (PlayStation 2 version) cannot be used.",
+                           NEED_ARCADE) from None
+    sets = [g for g, (_, *program) in ARCADE.items() if all(c in members for c in program)]
+    if not sets:
+        if {Path(n).name for _, n in members.values()} & {*PROGRAM, *DATA}:
+            raise WrongFile(path, "The program chips are missing, damaged or modified.", NEED_ARCADE)
+        raise WrongFile(path, "No known version of Tekken Tag Tournament in this archive.", NEED_ARCADE)
+    if sets[0] in OLDER:
+        raise WrongFile(path, f"Found: Tekken Tag Tournament ({ARCADE[sets[0]][0]}), MAME set {sets[0]}. "
+                           "This older version of the program cannot be used.", NEED_ARCADE)
+    version, *program = ARCADE[sets[0]]
+    chips, missing = _find_data(members)
     if missing:
-        raise WrongFile(path, f"Found: Tekken Tag Tournament ({version}), but {len(missing)} data chip(s) missing or "
-                           f"damaged: {', '.join(missing)}. They may be in the archive of the World version, tektagt.zip.",
-                           NEED_ARCADE)
+        for other in sorted(path.absolute().parent.glob("*")):
+            if re.fullmatch(r"tektagt.*\.zip", other.name, re.I) and other.name != path.name:
+                try:
+                    members = {**_members(other), **members}
+                except (zipfile.BadZipFile, OSError):
+                    continue
+        chips, missing = _find_data(members)
+    if missing:
+        what = ("only the chips of this version, without the data chips" if len(missing) == len(DATA) else
+                f"{len(missing)} data chip(s) missing or damaged: {', '.join(missing)}")
+        raise WrongFile(path, f"Found: Tekken Tag Tournament ({version}), {what}.", NEED_ARCADE)
+    chips.update(zip(PROGRAM, program))
     return Arcade(path, version, chips, members)
 
 
