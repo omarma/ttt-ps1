@@ -36,12 +36,17 @@ def call(name, data, *numbers):
         raise RuntimeError(f"{name}: {message[0]}")
 
     link = wasmtime.Linker(engine)
-    link.define_func("env", "host_fail", wasmtime.FuncType([wasmtime.ValType.i32()] * 2, []), fail)
-    exports = link.instantiate(store, module).exports(store)
-    memory = exports["memory"]
-    place = exports["block_new"](store, len(data)) & 0xFFFFFFFF
-    memory.write(store, data, place)
-    # a returned block: its length, then its bytes
-    out = exports[name](store, place, len(data), *numbers) & 0xFFFFFFFF
-    length = int.from_bytes(memory.read(store, out, out + 4), "little")
-    return bytes(memory.read(store, out + 4, out + 4 + length))
+    try:
+        link.define_func("env", "host_fail", wasmtime.FuncType([wasmtime.ValType.i32()] * 2, []), fail)
+        exports = link.instantiate(store, module).exports(store)
+        memory = exports["memory"]
+        place = exports["block_new"](store, len(data)) & 0xFFFFFFFF
+        memory.write(store, data, place)
+        # a returned block: its length, then its bytes
+        out = exports[name](store, place, len(data), *numbers) & 0xFFFFFFFF
+        length = int.from_bytes(memory.read(store, out, out + 4), "little")
+        return bytes(memory.read(store, out + 4, out + 4 + length))
+    finally:
+        # The store holds `fail`, which holds the store: without this, the memory of every call stays until the end.
+        link.close()
+        store.close()

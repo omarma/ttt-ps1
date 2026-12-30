@@ -33,6 +33,7 @@ CHANNELS = 8
 PER_SECTOR = 2016                       # pairs of samples
 SECTOR = 2336
 GUARD = 6                               # 0.32 s
+PART = 1 << 16                          # samples made louder at once
 EMPTY = bytes([0, 0, 8, 0] * 2) + bytes(SECTOR - 8)     # a data sector
 
 
@@ -46,12 +47,13 @@ def resampling_filter():
 def sectors(number, piece, turns, taps):
     """(sound sectors of a piece, sector where its loop starts)."""
     end, loop, fade = piece["seam"], piece["loop"], piece["fade"]
-    x = c352.render(piece["init"], c352.timed(piece["writes"], end), end).astype(np.float64)
+    x = c352.render(piece["init"], c352.timed(piece["writes"], end), end).copy()
     if loop is not None:
         i = np.arange(fade, dtype=np.float64)[:, None]
         x[end - fade:] = np.trunc((x[end - fade:] * (fade - i) + x[loop - fade:loop] * i) / fade)
-    x *= min(GAIN, 32000 / max(np.abs(x).max(), 1.0))
-    x = np.clip(np.round(x), -32768, 32767).astype("<i2")
+    gain = min(GAIN, 32000 / max(int(x.max()), -int(x.min()), 1))
+    for i in range(0, end, PART):           # in place, a part at a time: a piece in f64 takes 140 MB
+        x[i:i + PART] = np.clip(np.round(x[i:i + PART] * gain), -32768, 32767)
     pairs = -(-3 * (end + (turns - 1) * (end - (loop or 0))) // 7)
     if loop is None:
         looped, length, before = 0, pairs, 0
