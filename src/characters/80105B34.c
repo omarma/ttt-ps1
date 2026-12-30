@@ -426,6 +426,27 @@ typedef struct {
 
 #define IDX (*(u16 *)D_8024356C)
 
+#ifdef PORT_CREDITS_TEXT
+/* No replay in the credits: of each match remain the costumes, which choose the last music (champion_screen). */
+void replay_slot_save(void)
+{
+    s32 j;
+
+    if (!((players[0].round_result > 0 && human_players_maybe != 0) ||
+          (players[1].round_result > 0 && D_80243566 != 0)))
+        return;
+
+    if (replay_start_pos >= 0) {
+        D_80243648 = 1;
+    } else if (D_80243648 != 0) {
+        return;
+    }
+
+    for (j = 0; j < 2; j++) {
+        ((Row9_6460 *)D_802C3530)[j].e[IDX] = ((Row9_6460 *)D_802C3530)[j].e[8];
+    }
+}
+#else
 void replay_slot_save(void)
 {
     Player *p;
@@ -490,6 +511,7 @@ void replay_slot_save(void)
         d[1] = AS(u16, pl[1].round_result);
     }
 }
+#endif
 
 void camera_replay_init_maybe(Player *, Player *, s32);
 void fighter_hands_reset(Player *);
@@ -556,6 +578,7 @@ s32 replay_state_step(void)
         }
         replay_sound_play();
         break;
+#ifndef PORT_CREDITS_TEXT
     case 6:
         if (D_80243668 >= 0) {
             if (D_80243668 < 3) {
@@ -611,6 +634,7 @@ s32 replay_state_step(void)
         }
         replay_sound_play();
         break;
+#endif
     case 4:
         replay_state[0] = 5;
         players_blend_reset_all();
@@ -1056,6 +1080,7 @@ typedef struct {
     s32 w[4];
 } Q16_7ADC;
 
+#ifndef PORT_CREDITS_TEXT
 s32 replay_slot_load(s32 arg0, s32 *arg1)
 {
     s32 sp10[2];
@@ -1158,6 +1183,7 @@ s32 replay_slot_load(s32 arg0, s32 *arg1)
     draw_lock_set(0);
     return 1;
 }
+#endif
 
 void replay_mode_set(s32 a0)
 {

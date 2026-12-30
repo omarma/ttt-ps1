@@ -2,19 +2,20 @@
 
 1. encodes every animation of the banked ROM at 5 levels of quality (native/anim_coder.c, which reads each one back with
    the decoder of the game: the root is exact, the error of the bones is measured);
-2. finds the animations that each move table can reach, and those that each opponent inflicts on it;
+2. finds the animations that each move table can reach with each partner, and those that each opponent inflicts on it;
 3. chooses the level of each animation in 14 profiles, from the finest to the most compact, from its probable use
    (data/anim_usage.txt): the game loads the first profile whose animations fit in memory;
 4. writes the file.
 
 File (little endian, sections aligned on 2,048 bytes):
-  header     "ACP2", number of animations, profiles, tables, then places: codes, keys, order, profiles (and the distance
+  header     "ACP3", number of animations, profiles, tables, then places: codes, keys, order, profiles (and the distance
              between two of them), own, inflicted, loading
   codes      19 x 41 Huffman code lengths
   keys       ROM address u32 of each animation, ascending (the rank of an animation is its place here)
   order      ranks u16, from the most probable use to the least
   profiles   for each: size in words u16 x n, then place in the file u32 x n
-  own        one bit per animation (whole 32-bit words), for each move table
+  own        one bit per animation (whole 32-bit words), for each move table with any partner: those it plays, and
+             the rare reactions that only the pair inflicts
   inflicted  the same for each pair (table, table of the opponent)
   loading    what the game reads when a match loads, in one go (see loading_section())
   records    by level, in the order of the addresses; then, for each of the profiles in COPIES (those the game nearly
@@ -43,6 +44,7 @@ CODE_TABLES, SYMBOLS, CODE_MAX = 19, 41, 15     # AC_TABLES, AC_SYMS, AC_MAXLEN 
 BYTE_COSTS = [10 ** (-5.2 + 0.28 * i) for i in range(14)]   # of each profile, in (use x error)
 RECORD_MAX = 12288              # a larger record does not fit in the work cache of the game
 START = {0, 1, 2, 3, 4, 5, 6, 7, 56, *range(0x1288, 0x1296), 0x154C, 0x154D}   # moves the game starts by itself
+POSES = 0x8019E610, 0x8019F0C8, 0x8019F5D0      # poses of two partners: entrances, winners, losers of the match
 COPIES = range(9, 14)           # FIRST_PROFILE and PROFILES in src/port/anims_curves.c
 BATCH = 64                      # animations encoded by one call: about 20 MB of memory each
 WORKERS_MAX = 12
@@ -99,7 +101,9 @@ class Moves:
     table_of[c]          move table of character c
     anim[t][k]           address of the animation of logical move k of table t
     chains[t][k]         moves that may follow it
-    inflicted[t][k]      reactions of the opponent it hits or throws"""
+    relays[t][k]         {(test, move)}: when k calls the partner in, the move that the partner starts, in its own table
+    inflicted[t][k]      reactions of the opponent it hits or throws
+    poses[t, u]          moves that fighter_pair_pose_find() gives table t beside a partner of table u, in any costume"""
 
     def __init__(self, bank):
         exe = work("TTT.EXE").read_bytes()
@@ -111,6 +115,16 @@ class Moves:
             self.table_of.append(exe_bytes(exe, record, 10)[9])
         self.table_of += [None, None, *guests.CHARACTERS.values()]      # 34 and 35: menu numbers without a character
         self.characters = [{c for c, u in enumerate(self.table_of) if u == t} for t in range(TABLES)]
+        self.poses = {}
+        for at in POSES:                # rows {character, costume, move, x, z, angle}, twice, then 4 bytes
+            while True:
+                a, _, move_a, b, _, move_b = struct.unpack("<2hH6x2hH10x", exe_bytes(exe, at, 28))
+                if -1 in (a, b):
+                    break
+                t, u = self.table_of[a], self.table_of[b]
+                self.poses.setdefault((t, u), set()).add(move_a)
+                self.poses.setdefault((u, t), set()).add(move_b)
+                at += 28
         self.shared = exe_bytes(exe, address("cancels_shared"), SHARED * 14)
         # throw_rec_get_maybe(): the first 8 numbers come from throws_generic, the others from throws
         generic = exe_bytes(exe, address("throws_generic"), 28 * 8)
@@ -119,10 +133,10 @@ class Moves:
         # throw_start(): reactions of a fighter hit in the air, whatever the move
         self.airborne = {k for k in self.thrown[:8] if k < LOGICAL}
         self.victim = [struct.unpack_from("<14H", r, 0x1C) for r in reactions]
-        self.anim, self.chains, self.inflicted = [], [], []
+        self.anim, self.chains, self.relays, self.inflicted = [], [], [], []
         reaction_sets = {}
         for t in range(TABLES):
-            anim, chains, inflicted, followers = [], [], [], {}
+            anim, chains, relays, inflicted, followers = [], [], [], [], {}
             for k in range(LOGICAL):
                 move = moves[index[t][k] * 52:index[t][k] * 52 + 52]
                 at, first, hit = struct.unpack_from("<I8xI4xH", move)
@@ -132,7 +146,9 @@ class Moves:
                 if hit not in reaction_sets:
                     reaction_sets[hit] = self._reactions(hits, hit)
                 anim.append(at)
-                chains.append({n for n, start, last in followers[first] if n < LOGICAL and (last or start <= frames)})
+                open_to = [f for f in followers[first] if f[0] < LOGICAL and (f[2] or f[1] <= frames)]
+                chains.append({n for n, _, _, _ in open_to})
+                relays.append({(test, n) for n, _, _, test in open_to if test is not None})
                 # a move that does not hit is a throw: fighter_partner_move_start_maybe() gives the victim the first
                 # reaction of the move
                 result = set(reaction_sets[hit][0 if move[0x2C] or move[0x2D] else 1])
@@ -141,6 +157,7 @@ class Moves:
                 inflicted.append(result)
             self.anim.append(anim)
             self.chains.append(chains)
+            self.relays.append(relays)
             self.inflicted.append(inflicted)
 
     def allows(self, test, t):
@@ -157,6 +174,14 @@ class Moves:
             return self.characters[t] != {test - 0xC9}
         return True
 
+    def allows_partner(self, test, u):
+        """The same for the two tests about the partner, of table u."""
+        if 0x64 <= test <= 0x84:
+            return test - 0x64 == guests.base(u)
+        if 0xA7 <= test <= 0xC8:
+            return test - 0xA7 in self.characters[u]
+        return True
+
     def shared_moves(self, i):
         """Moves named by the shared list that starts at entry i of cancels_shared."""
         out = set()
@@ -169,12 +194,14 @@ class Moves:
         return out
 
     def _followers(self, cancels, first, t):
-        """[(move, first frame, is it the end of the list)]; 0x800D calls a shared list, 0x800E returns from it."""
+        """[(move, first frame, is it the end of the list, test if it calls the partner in, or None)]; 0x800D calls a
+        shared list, 0x800E returns from it."""
         out, data, at, back = [], cancels, first * 14, 0
         for _ in range(4000):
-            kind, test, move, start = struct.unpack_from("<HB3xH3xB", data, at)
+            kind, test, move, flags, start = struct.unpack_from("<HB3xHHxB", data, at)
+            relay = test if flags & 0x3F80 == 0x2000 else None      # fighter_move_advance() calls swap_tag_partner()
             if kind == 0x8000:
-                out.append((move, start, True))
+                out.append((move, start, True, relay))
                 break
             if kind == 0x800D:
                 back, at, data = at, move * 14, self.shared
@@ -183,7 +210,7 @@ class Moves:
                 data, at = cancels, back + 14
                 continue
             if self.allows(test, t):
-                out.append((move, start, False))
+                out.append((move, start, False, relay))
             at += 14
         return out
 
@@ -213,13 +240,67 @@ class Moves:
         return self.airborne.union(*(self.inflicted[t][k] for k in moves))
 
 
-def reachable_moves(moves):
-    """Sets of logical moves: (own[t], inflicted[t][table of the opponent])."""
-    own = [moves.closure(t, START) for t in range(TABLES)]
-    direct = [[moves.closure(t, moves.suffered(own[u], u)) for u in range(TABLES)] for t in range(TABLES)]
+    def called_in(self, played, u, t):
+        """Moves that a partner of table t starts when a fighter of table u, who plays `played`, calls it in."""
+        return {n for k in played for test, n in self.relays[u][k] if self.allows_partner(test, t)}
+
+    def paired(self, t, u, alone):
+        """Moves of t and moves of u when they are partners: those they reach by themselves (`alone`), then those that
+        each one makes the other start."""
+        a, b = alone[t], alone[u]
+        while True:
+            more_a, more_b = self.called_in(b, u, t) - a, self.called_in(a, t, u) - b
+            if not more_a and not more_b:
+                return a, b
+            a, b = a | self.closure(t, more_a), b | self.closure(u, more_b)
+
+    def posed(self, t, u):
+        """Moves of the poses of a fighter of table t beside a partner of table u: they touch nobody."""
+        return self.closure(t, self.poses.get((t, u), ()))
+
+
+def _own_moves(moves):
+    """(moves that each table reaches by itself, moves of each table (rows) with each partner)"""
+    alone = [moves.closure(t, START) for t in range(TABLES)]
+    return alone, [[moves.paired(t, u, alone)[0] for u in range(TABLES)] for t in range(TABLES)]
+
+
+def _inflicted(moves, played):
+    """Moves that each table suffers (rows) under each opponent, where table u plays played[u]."""
+    direct = [[moves.closure(t, moves.suffered(played[u], u)) for u in range(TABLES)] for t in range(TABLES)]
     # u attacks t: its own moves, then those it may play after a reaction inflicted by t
-    return own, [[direct[t][u] | moves.closure(t, moves.suffered(own[u] | direct[u][t], u)) for u in range(TABLES)]
-                 for t in range(TABLES)]
+    return [[direct[t][u] | moves.closure(t, moves.suffered(played[u] | direct[u][t], u)) for u in range(TABLES)]
+            for t in range(TABLES)]
+
+
+def reachable_moves(moves):
+    """Sets of logical moves: (own[t][table of the partner], inflicted[t][table of the opponent, with any partner])."""
+    own = _own_moves(moves)[1]
+    return ([[own[t][u] | moves.posed(t, u) for u in range(TABLES)] for t in range(TABLES)],
+            _inflicted(moves, [set().union(*row) for row in own]))
+
+
+def reachable_animations(moves):
+    """Sets of addresses: (own[t][table of the partner], inflicted[t][table of the opponent]).
+
+    Few pairs of partners inflict reactions that neither inflicts alone. These go with the moves of the pair, not of its
+    opponents: the animations of a match are common to its fighters, and the other teams do without them."""
+    def played(t, reached):
+        return {moves.anim[t][k] for k in reached}
+
+    alone, own = _own_moves(moves)
+    inflicted = _inflicted(moves, alone)
+
+    def of_pair(t, u):
+        out, relayed = played(t, own[t][u] | moves.posed(t, u)), own[t][u] - alone[t]
+        for foe in range(TABLES) if relayed else ():
+            suffered = moves.closure(foe, moves.suffered(relayed, t))
+            answer = moves.closure(t, moves.suffered(suffered, foe))
+            out |= played(foe, suffered - alone[foe] - inflicted[foe][t]) | played(t, answer - inflicted[t][foe])
+        return out
+
+    return ([[of_pair(t, u) for u in range(TABLES)] for t in range(TABLES)],
+            [[played(t, reached) for reached in row] for t, row in enumerate(inflicted)])
 
 
 def _any(rows):
@@ -228,24 +309,27 @@ def _any(rows):
 
 def disc_layout(own, inflicted):
     """Order of the animations in the copy of a profile: one common block, then one block per move table (ranks).
+    own[t, partner] and inflicted[t, opponent] are rows of flags, one per animation.
 
     The game reads the common block, then those of its four tables, in one pass and almost without moving the laser.
     Common block: what more than a team in three asks for. Block of a table: the rest of what its fighters play (own and
     suffered) that few tables share, then the usual reactions it inflicts. An animation may be in several blocks: the
     game takes the first."""
-    played = own | inflicted.any(axis=1)
+    with_any = own.any(axis=1)
+    played = with_any | inflicted.any(axis=1)
     shared = played.sum(axis=0) >= 10
     usual = inflicted.any(axis=0) & shared          # [table that inflicts]
-    draw, seen, draws = random.Random(3), np.zeros(own.shape[1], int), 1500
+    draw, seen, draws = random.Random(3), np.zeros(own.shape[2], int), 1500
     for _ in range(draws):
         a, b, c, d = draw.sample([t for t in range(TABLES) if t != MOKUJIN], 4)
         fights = [(i, j) for i in (a, b) for j in (c, d)]
-        seen += _any([*own[[a, b, c, d]], *(inflicted[i, j] | inflicted[j, i] for i, j in fights)])
+        seen += _any([own[a, b], own[b, a], own[c, d], own[d, c],
+                      *(inflicted[i, j] | inflicted[j, i] for i, j in fights)])
     common = shared & (seen * 3 >= draws)
-    blocks = [common, *(played & ~shared | (usual | own) & ~common)]
+    blocks = [common, *(played & ~shared | (usual | with_any) & ~common)]
     for t in range(TABLES):
         for u in range(TABLES):
-            assert not ((own[t] | inflicted[t, u]) & ~(common | blocks[1 + t] | blocks[1 + u])).any(), (t, u)
+            assert not ((with_any[t] | inflicted[t, u]) & ~(common | blocks[1 + t] | blocks[1 + u])).any(), (t, u)
 
     def key(i):
         return shared[i], -seen[i] if shared[i] else 0, i
@@ -258,8 +342,8 @@ def loading_section(keys, order, sizes, starts, blocks, own, inflicted):
 
       TABLES + 1 places u32 of the LZ4 blocks of the tables; number of animations of the common block u32; for each
       profile of COPIES, start in the file of the common block and of the block of each table (u32); ranks of the common
-      block u16; keys u32; order u16; LZ4 blocks {own, inflicted by each opponent (bits), number u32, ranks u16}; sizes
-      u16 of each profile of COPIES. Everything is aligned on 4 bytes."""
+      block u16; keys u32; order u16; LZ4 blocks {inflicted by each opponent, own with each partner (bits), number u32,
+      ranks u16}; sizes u16 of each profile of COPIES. Everything is aligned on 4 bytes."""
     def u16s(values):
         return struct.pack(f"<{len(values)}H", *values) + bytes(2 * (len(values) & 1))
 
@@ -268,7 +352,7 @@ def loading_section(keys, order, sizes, starts, blocks, own, inflicted):
     for t in range(TABLES):
         ranks = blocks[1 + t]
         places.append(start + len(packed))
-        packed += lz4.compress(own[t] + b"".join(inflicted[t]) + struct.pack("<I", len(ranks)) + u16s(ranks))
+        packed += lz4.compress(b"".join(inflicted[t] + own[t]) + struct.pack("<I", len(ranks)) + u16s(ranks))
         packed += bytes(-len(packed) % 4)
     places.append(start + len(packed))
     return b"".join((struct.pack(f"<{TABLES + 2}I", *places, len(blocks[0])),
@@ -306,20 +390,13 @@ def main():
     addresses, n = list(sizes), len(sizes)
     order, choices = _choose_levels(addresses, levels)
 
-    moves = Moves(bank)
-    own_moves, inflicted_moves = reachable_moves(moves)
-
-    def flags(t, reached):
-        """For each animation: does table t play it with these moves?"""
-        return np.isin(addresses, [moves.anim[t][k] for k in reached])
-
     def bits(row):
         packed = np.packbits(row, bitorder="little").tobytes()
         return packed + bytes(-len(packed) % 4)
 
-    own = np.array([flags(t, own_moves[t]) for t in range(TABLES)])
-    inflicted = np.array([[flags(t, s) for s in inflicted_moves[t]] for t in range(TABLES)])
-    own_bits, inflicted_bits = [bits(row) for row in own], [[bits(row) for row in rows] for rows in inflicted]
+    own, inflicted = (np.array([[np.isin(addresses, list(reached)) for reached in row] for row in sets])
+                      for sets in reachable_animations(Moves(bank)))
+    own_bits, inflicted_bits = ([[bits(row) for row in rows] for rows in sets] for sets in (own, inflicted))
     blocks = disc_layout(own, inflicted)
     words = [[len(levels[k][i][0]) // 4 for i, k in enumerate(choice)] for choice in choices]
 
@@ -341,7 +418,7 @@ def main():
     at_keys = section(keys)
     at_order = section(struct.pack(f"<{n}H", *order))
     at_profiles = section(bytes(step * len(choices)))
-    at_own = section(b"".join(own_bits))
+    at_own = section(b"".join(bits(rows.any(axis=0)) for rows in own))
     at_inflicted = section(b"".join(b"".join(rows) for rows in inflicted_bits))
 
     def loading(starts):
@@ -374,7 +451,7 @@ def main():
         at = at_profiles + k * step
         struct.pack_into(f"<{n}H", image, at, *words[k])
         struct.pack_into(f"<{n}I", image, at + profile_sizes, *places[k])
-    struct.pack_into("<4s11I", image, 0, b"ACP2", n, len(choices), TABLES, at_codes, at_keys, at_order, at_profiles,
+    struct.pack_into("<4s11I", image, 0, b"ACP3", n, len(choices), TABLES, at_codes, at_keys, at_order, at_profiles,
                      step, at_own, at_inflicted, at_loading)
     work("ttt-animc.bin").write_bytes(image)
     print(f"ttt-animc.bin: {len(image)} bytes, {n} animations")

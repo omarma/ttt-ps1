@@ -5,9 +5,8 @@
      psyq/LIBRARY/MODULE.o   from the PsyQ 4.4 libraries, changed by config/psyq_changes.tsv
      rom/ROUTINE.o           from the arcade program (config/rom_routines.tsv)
    A name like 800F8E38 is the address of the unit in the arcade program, whose order is kept.
-   .rodata.table.FUNCTION.N is the Nth jump table of a function, .ovl.X the code of the overlay X (tools/overlays.py).
-   ". += N" is unused room: the arcade program had something there that is not needed, like tables of functions that are
-   gone. */
+   .rodata.table.FUNCTION.N is the Nth jump table of a function, .ovl.X the code of the overlay X, .rules.X the piece X of
+   the code of the modes (tools/overlays.py). ". += N" is a gap that the data after it needs. */
 ENTRY(__SN_ENTRY_POINT)
 SECTIONS
 {
@@ -17,130 +16,93 @@ SECTIONS
 
     /* ---- data, first part */
     src/data/game/data1_80010008.o(.data);
-    . += 0x4b;
+    . += 0x3;
     src/fight/800FB148.o(.rodata.table.move_prop_effects.0);
-    . += 0x20;
     src/fight/800FB148.o(.rodata.table.move_prop_effects.1);
     src/data/game/data1_80010340.o(.data);
     src/fight/800FD268.o(.rodata.table.cancel_cond_test.0);
     src/fight/800FD268.o(.rodata.table.cancel_on_hit_cond_test.0);
-    . += 0x4;
     src/fight/800FD268.o(.rodata.table.fighter_move_advance.0);
-    . += 0x180;
     src/data/game/data1_80010734.o(.data);
     src/fight/800FD268.o(.rodata.table.fighter_command_test.0);
-    . += 0x4;
     src/data/game/data1_80010790.o(.data);
-    . += 0x20;
     src/characters/80105B34.o(.rodata.table.replay_state_step.0);
     src/data/game/data1_80010E7C.o(.data);
-    . += 0x14;
     src/data/game/data1_80010F38.o(.data);
-    . += 0xbc;
     src/data/game/data1_8001100C.o(.data);
     . += 0x3;
     src/characters/8010FBA4.o(.rodata.table.round_phase_step.0);
-    . += 0x4;
     src/rules/801103C8.o(.rodata.table.round_hud_update_maybe.0);
     src/data/game/data1_800112AC.o(.data);
     src/rules/801103C8.o(.rodata.table.fighter_push_radii_set.0);
     src/rules/801103C8.o(.rodata.table.fighter_motion_update.0);
-    . += 0x8;
     src/rules/801103C8.o(.rodata.table.fighter_motion_update.1);
-    . += 0x4c;
     src/data/game/data1_800113F8.o(.data);
     src/rules/80113ADC.o(.rodata.table.ko_voice_choose.0);
-    . += 0x4;
     src/data/game/data1_80011468.o(.data);
     src/rules/80113ADC.o(.rodata.table.laser_select.0);
-    . += 0x1c;
     src/data/game/data1_800168A8.o(.data);
     src/effects/8011D454.o(.rodata.table.hit_fx_spawn.0);
     src/data/game/data1_8001B074.o(.data);
     src/sound/80125B74.o(.rodata.table.text_printf.0);
-    . += 0xc8;
     src/data/game/data1_8001E808.o(.data);
-    . += 0x18;
+    . += 0x4;
     src/data/game/data1_8001E8C8.o(.data);
     src/game_text/80128028.o(.rodata.table.logo_sequence.0);
     src/data/game/data1_8001ECD8.o(.data);
-    . += 0x86;
+    . += 0x2;
     src/data/game/data1_8001ED88.o(.data);
-    . += 0x1f;
+    . += 0x3;
     src/data/game/data1_8001F0EC.o(.data);
     src/system/8012F5B8.o(.rodata.table.vram_task_run.0);
     src/system/8012F5B8.o(.rodata.table.system_sequencer_step.0);
-    . += 0x4;
     src/system/8012F5B8.o(.rodata.table.system_sequencer_step.1);
     src/data/game/data1_8001F1D8.o(.data);
     src/attract/80130000.o(.rodata.table.copyright_draw.0);
-    . += 0x4;
     src/attract/80130000.o(.rodata.table.attract_title_update.0);
-    . += 0x4;
     src/data/game/data1_8001F2A8.o(.data);
-    . += 0xdc;
     src/data/game/data1_8001F684.o(.data);
     src/ai/8013E780.o(.rodata.table.ai_action_class_draw_maybe.0);
     src/ai/8013E780.o(.rodata.table.ai_action_class_draw_maybe.1);
     src/ai/8013E780.o(.rodata.table.ai_action_plan_run_maybe.0);
-    . += 0x90;
     src/ai/8013E780.o(.rodata.table.ai_reaction_run_maybe.0);
-    . += 0x8;
     src/ai/8013E780.o(.rodata.table.ai_reaction_run_maybe.1);
-    . += 0x8;
     src/data/game/data1_8001FBD4.o(.data);
     src/ai/8014671C.o(.rodata.table.camera_state_update_maybe.0);
-    . += 0x4;
     src/ai/8014671C.o(.rodata.table.camera_state_update_maybe.1);
     src/ai/8014671C.o(.rodata.table.camera_phase_update.0);
-    . += 0x8;
     src/ai/8014671C.o(.rodata.table.camera_shot_start_maybe.0);
     src/data/game/data1_80020364.o(.data);
-    . += 0x20;
     src/camera/8014C00C.o(.rodata.table.camera_track_shot_update.0);
     src/data/game/data1_80020B54.o(.data);
-    . += 0x48;
     src/data/game/data1_80022C30.o(.data);
-    . += 0xa8;
     src/data/game/data1_80022CF0.o(.data);
     src/stage/80153738.o(.rodata.table.fx_update_draw.0);
     src/data/game/data1_80022FB8.o(.data);
-    . += 0x30;
     src/data/game/data1_800238E8.o(.data);
-    . += 0x28;
     src/data/game/data1_80024038.o(.data);
-    . += 0x1494;
     src/data/game/data1_80026DF8.o(.data);
     src/stage/8015CE68.o(.rodata.table.stage_vram_anim_update.0);
-    . += 0x40;
     src/data/game/data1_80028AA4.o(.data);
     . += 0x6;
     src/ending/801600C0.o(.rodata.table.draw_records_page.0);
-    . += 0xe8;
     src/data/game/data1_800294C8.o(.data);
-    . += 0x1b0;
     src/menus/801650D8.o(.rodata.table.select_fighter_setup_step.0);
-    . += 0x4;
     src/menus/801650D8.o(.rodata.table.round_start_step.0);
-    . += 0x100;
     src/data/game/data1_80029834.o(.data);
-    . += 0x80;
     src/menus/8016AEFC.o(.rodata.table.select_slot_state.0);
     src/data/game/data1_80029C08.o(.data);
-    . += 0x18;
     src/menus/8016AEFC.o(.rodata.table.char_select_screen_run.0);
     src/menus/8016AEFC.o(.rodata.table.vs_screen_step.0);
     src/menus/80175E6C.o(.rodata.table.draw_digit_sprite.0);
     src/data/game/data1_80029CA8.o(.data);
-    . += 0x14;
     src/data/game/data1_8002A9E0.o(.data);
-    . += 0x38;
+    . += 0x4;
     src/data/game/data1_800F7114.o(.data);
-    . += 0x124;
     src/data/game/data1_800F74A8.o(.data);
-    . += 0x2e;
+    . += 0x6;
     src/data/game/data1_800F7A0C.o(.data);
-    . += 0x127;
+    . += 0x3;
     src/data/game/data1_800F7C60.o(.data);
     . += 0x2;
     psyq/LIBC2/PRNT.o(.rdata);
@@ -253,19 +215,10 @@ SECTIONS
     psyq/LIBGPU/P07.o(.text);
     psyq/LIBGPU/P10.o(.text);
     psyq/LIBGPU/P11.o(.text);
-    psyq/LIBGPU/P12.o(.text);
-    psyq/LIBGPU/P13.o(.text);
-    psyq/LIBGPU/P14.o(.text);
-    psyq/LIBGPU/P15.o(.text);
     psyq/LIBGPU/P16.o(.text);
     psyq/LIBGPU/P17.o(.text);
-    psyq/LIBGPU/P18.o(.text);
     psyq/LIBGPU/P19.o(.text);
-    psyq/LIBGPU/P22.o(.text);
-    psyq/LIBGPU/P26.o(.text);
-    psyq/LIBGPU/P27.o(.text);
     psyq/LIBGPU/P33.o(.text);
-    psyq/LIBGPU/P38.o(.text);
     psyq/LIBGPU/P41.o(.text);
     psyq/LIBGS/GS_001.o(.text);
     psyq/LIBGS/GS_002.o(.text);
@@ -290,13 +243,10 @@ SECTIONS
     psyq/LIBGS/GS_133.o(.text);
     psyq/LIBGTE/GEO_00.o(.text);
     psyq/LIBGTE/GEO_01.o(.text);
-    psyq/LIBGTE/COR_03.o(.text);
-    psyq/LIBGTE/COR_01.o(.text);
     psyq/LIBGTE/COR_05.o(.text);
     psyq/LIBGTE/MSC00.o(.text);
     psyq/LIBGTE/MSC01.o(.text);
     psyq/LIBGTE/MSC02.o(.text);
-    psyq/LIBGTE/MTX_001.o(.text);
     psyq/LIBGTE/MTX_004.o(.text);
     psyq/LIBGTE/MTX_005.o(.text);
     psyq/LIBGTE/MTX_01.o(.text);
@@ -306,7 +256,6 @@ SECTIONS
     psyq/LIBGTE/MTX_05.o(.text);
     psyq/LIBGTE/MTX_06.o(.text);
     psyq/LIBGTE/MTX_09.o(.text);
-    psyq/LIBGTE/MTX_10.o(.text);
     psyq/LIBGTE/MTX_11.o(.text);
     psyq/LIBGTE/MTX_12.o(.text);
     psyq/LIBGTE/REG10.o(.text);
@@ -353,7 +302,7 @@ SECTIONS
     psyq/LIBSN/_UDIVMOD.o(.text);
 
     /* ---- code of the port */
-    EXCLUDE_FILE(src/port/card.o src/port/service.o) src/port/*.o(.text .text.*);
+    EXCLUDE_FILE(src/port/card.o src/port/modes.o src/port/service.o src/port/versus.o) src/port/*.o(.text .text.*);
     overlay_stubs.o(.text);
 
     /* ---- data, second part */
@@ -365,7 +314,6 @@ SECTIONS
     psyq/LIBC2/PUTCHAR.o(.data);
     psyq/LIBGPU/SYS.o(.data);
     psyq/LIBGTE/SINCOS.o(.data);
-    psyq/LIBGTE/COR_01.o(.data);
     psyq/LIBGTE/MSC00.o(.data);
     psyq/LIBGTE/SQRTBL.o(.data);
     psyq/LIBGTE/MSC02.o(.data);
@@ -379,7 +327,7 @@ SECTIONS
     psyq/LIBMATH/FERR.o(.data);
     src/data/game/data2_80242CB8.o(.data);
     . += 0x2;
-    EXCLUDE_FILE(src/port/card.o src/port/service.o) src/port/*.o(.rodata .rodata.* .data .data.*);
+    EXCLUDE_FILE(src/port/card.o src/port/modes.o src/port/service.o src/port/versus.o) src/port/*.o(.rodata .rodata.* .data .data.*);
     overlay_stubs.o(.data);
   }
   /* What the start code puts in $gp, as the arcade does; nothing is addressed through it */
@@ -431,14 +379,20 @@ SECTIONS
     .ovl_ATTRACT
     {
       src/[!p]*/*.o(.ovl.ATTRACT);
-      . = ALIGN(16); src/port/service.o(.text);
-      . = ALIGN(16); src/port/service.o(.rodata);
-      . = ALIGN(16); src/port/service.o(.rodata.table.*);
+      . = ALIGN(16); src/port/modes.o(.text);
+      . = ALIGN(16); src/port/modes.o(.rodata);
       . = ALIGN(16); src/port/card.o(.text);
       . = ALIGN(16); src/port/card.o(.rodata.table.*);
       . = ALIGN(16); src/port/card.o(.rodata);
       . = ALIGN(16); src/port/cdrom.o(.ovl.ATTRACT);
+      . = ALIGN(16); src/port/moves_set.o(.ovl.ATTRACT);
       . = ALIGN(16); src/port/movie.o(.ovl.ATTRACT);
+      . = ALIGN(16); src/port/rules.o(.ovl.ATTRACT);
+      . = ALIGN(16); src/port/spu_store.o(.ovl.ATTRACT);
+    }
+    .ovl_FIGHT
+    {
+      src/[!p]*/*.o(.ovl.FIGHT);
     }
     .ovl_MATCH
     {
@@ -448,25 +402,58 @@ SECTIONS
       . = ALIGN(16); src/port/flat_floor.o(.ovl.MATCH);
       . = ALIGN(16); src/port/lz4.o(.ovl.MATCH);
       . = ALIGN(16); src/port/moves_set.o(.ovl.MATCH);
+      . = ALIGN(16); src/port/rules.o(.ovl.MATCH);
       . = ALIGN(16); src/port/sounds.o(.ovl.MATCH);
+      . = ALIGN(16); src/port/unknown.o(.ovl.MATCH);
     }
     .ovl_MENUS
     {
       src/[!p]*/*.o(.ovl.MENUS);
+      . = ALIGN(16); src/port/service.o(.text);
+      . = ALIGN(16); src/port/service.o(.rodata);
+      . = ALIGN(16); src/port/service.o(.rodata.table.*);
     }
     .ovl_RANKS
     {
       src/[!p]*/*.o(.ovl.RANKS);
-      . = ALIGN(16); src/port/anims_curves.o(.ovl.RANKS);
-      . = ALIGN(16); src/port/moves_set.o(.ovl.RANKS);
+      . = ALIGN(16); src/port/decor.o(.ovl.RANKS);
+      . = ALIGN(16); src/port/flat_floor.o(.ovl.RANKS);
     }
     .ovl_SELECT
     {
       src/[!p]*/*.o(.ovl.SELECT);
+      . = ALIGN(16); src/port/versus.o(.text);
+      . = ALIGN(16); src/port/versus.o(.rodata);
     }
   }
   . = ALIGN(16);
   ovl_slot_END = .;
+
+  /* ---- code of the modes (src/port/rules.c): the piece of the mode being played, then the computer */
+  rules_slot_START = .;
+  rules_code = .;
+  OVERLAY rules_slot_START : NOCROSSREFS AT(0xA0000000)
+  {
+    .rules_ONE
+    {
+      src/port/rules.o(.rules.ONE.head);
+      src/[!p]*/*.o(.rules.ONE);
+      src/port/rules.o(.rules.ONE);
+    }
+    .rules_TEAM
+    {
+      src/port/rules.o(.rules.TEAM.head);
+      src/[!p]*/*.o(.rules.TEAM);
+    }
+  }
+  . = ALIGN(16);
+  rules_ai_START = .;
+  .rules_AI rules_ai_START : AT(0xA1000000)
+  {
+    src/[!p]*/*.o(.rules.AI);
+  }
+  . = ALIGN(16);
+  rules_slot_END = .;
   bss_END = .;
 
   /DISCARD/ : { *(*); }
@@ -476,17 +463,26 @@ SECTIONS
 stack_BOTTOM = 0x801FDE00;
 ASSERT(bss_END <= stack_BOTTOM, "not enough memory left for the stack");
 
-/* Places of the overlays in their file: each one starts on a sector */
+/* Places of the overlays, then of the pieces of the modes, in their file: each one starts on a sector */
 ovl_ATTRACT_size = SIZEOF(.ovl_ATTRACT);
+ovl_FIGHT_size = SIZEOF(.ovl_FIGHT);
 ovl_MATCH_size = SIZEOF(.ovl_MATCH);
 ovl_MENUS_size = SIZEOF(.ovl_MENUS);
 ovl_RANKS_size = SIZEOF(.ovl_RANKS);
 ovl_SELECT_size = SIZEOF(.ovl_SELECT);
+rules_AI_size = SIZEOF(.rules_AI);
+rules_ONE_size = SIZEOF(.rules_ONE);
+rules_TEAM_size = SIZEOF(.rules_TEAM);
 ovl_ATTRACT_offset = 0;
-ovl_MATCH_offset = ovl_ATTRACT_offset + ALIGN(ovl_ATTRACT_size, 2048);
+ovl_FIGHT_offset = ovl_ATTRACT_offset + ALIGN(ovl_ATTRACT_size, 2048);
+ovl_MATCH_offset = ovl_FIGHT_offset + ALIGN(ovl_FIGHT_size, 2048);
 ovl_MENUS_offset = ovl_MATCH_offset + ALIGN(ovl_MATCH_size, 2048);
 ovl_RANKS_offset = ovl_MENUS_offset + ALIGN(ovl_MENUS_size, 2048);
 ovl_SELECT_offset = ovl_RANKS_offset + ALIGN(ovl_RANKS_size, 2048);
+rules_AI_offset = ovl_SELECT_offset + ALIGN(ovl_SELECT_size, 2048);
+rules_ONE_offset = rules_AI_offset + ALIGN(rules_AI_size, 2048);
+rules_TEAM_offset = rules_ONE_offset + ALIGN(rules_ONE_size, 2048);
+rules_STYLES_offset = rules_TEAM_offset + ALIGN(rules_TEAM_size, 2048);
 
 /* Functions of the arcade that are not in the program: port_removed stops it and shows who called */
 INCLUDE removed.ld
@@ -494,6 +490,8 @@ INCLUDE removed.ld
 /* Tables that the port keeps elsewhere, and names of a place inside an object */
 reaction_sets = moves_dyn;
 hit_lists = moves_dyn;
+char_work = replay_frames - 0x16800;
+D_802C35A0 = replay_sounds - 0xF00;
 D_803A8350 = bss_END;
 D_802430D2 = D_802430D0 + 0x2;
 D_8029EF12 = players + 0x1A;
@@ -538,21 +536,13 @@ GsIDMATRIX = D_80194344;
 /* Library functions and variables under the names that src/ gives them */
 D_803A81E8 = GsDISPENV + 8;
 GsDrawOt_maybe = GsDrawOt;
-SetLineF2_maybe = SetLineF2;
-SetPolyF3_maybe = SetPolyF3;
 SetPolyF4_maybe = SetPolyF4;
-SetPolyFT3_maybe = SetPolyFT3;
 SetPolyFT4_maybe = SetPolyFT4;
-SetPolyG3_maybe = SetPolyG3;
-SetPolyG4_maybe = SetPolyG4;
-SetPolyGT3_maybe = SetPolyGT3;
 SetPolyGT4_maybe = SetPolyGT4;
 SetSemiTrans_maybe = SetSemiTrans;
 SetShadeTex_maybe = SetShadeTex;
 func_801867FC = ChangeClearPAD;
 func_80186A0C = strlen;
-func_8018CA2C = SetSprt;
-func_8018CA4C = SetTile;
 func_8018D2BC = GsSetClip2D;
 func_8018D3EC = GsSetOrign;
 func_8018D40C = GsSetNearClip;

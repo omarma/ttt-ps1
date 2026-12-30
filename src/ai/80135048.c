@@ -1,6 +1,13 @@
 /* AI: functions 80135048-8013E780 of the arcade program. */
 #include "common.h"
 
+/* Unknown has none as the last opponent; in 1 ON 1 nobody has. */
+#ifdef PORT_PS1
+#define AI_HAS_PARTNER (D_80243934->character != 0x21 && !port_one)
+#else
+#define AI_HAS_PARTNER (D_80243934->character != 0x21)
+#endif
+
 s32 func_80135048(void)
 {
     return 0;
@@ -1255,7 +1262,7 @@ s32 ai_state_update(void)
         AiState *ai = D_80243930;
         s32 f = 0;
 
-        if (D_80243934->character != 0x21) {
+        if (AI_HAS_PARTNER) {
             if ((hp < hpmax >> 1 && hp < ohp && ohp >= (ohpmax * 11) >> 4)
                 || (hp < hpmax / 3 && ohp >= ohpmax >> 1 && hp < ohp)
                 || (hp < hpmax >> 3 && ohpmax / 6 < ohp)) {
@@ -1268,7 +1275,7 @@ s32 ai_state_update(void)
         AiState *ai = D_80243930;
         s32 f = 0;
 
-        if (D_80243934->character != 0x21) {
+        if (AI_HAS_PARTNER) {
             f = hp < ohp;
         }
         ai->unk_3D8 = f;
@@ -1301,6 +1308,133 @@ s32 hit_cond_test(Player *a, s32 arg1, s32 arg2);
 s32 cancel_cond_test(u8 *c, Player *a, Player *b);
 s32 ai_entries_clear_if_maybe(s32 (*test)(AiCandidate *));
 
+#ifdef PORT_PS1
+/* The candidates of the arcade function below, in the same order and with the same draws, from one loop instead of the
+ * four of its lists: hundreds of cancels in some frames. */
+struct ai_collect {
+    AiCandidate *cand;
+    s32 n, avoid;
+    s32 key, key_ok;                    /* last key_test and its answer: hit_cond_test() depends on nothing else here */
+};
+
+static s32 ai_next_allowed(s32 next)
+{
+    s32 table = D_80243934->table;
+
+    switch (next) {
+    case 0xEDC:
+        return D_80243522[0] == 0 || table != 4;
+    case 0x1252:
+        return table != 4 || (rand() & 0x70) != 0;
+    case 0x1235:
+    case 0x1243:
+        return (table != 0 && table != 0xD) || (rand() & 0x70) == 0;
+    case 0x3B9:
+        return table != 0 || (rand() & 0x70) == 0;
+    case 0x1236:
+    case 0x1245:
+        return table != 0 && table != 0xD;
+    case 0x4C7:
+        return 0;
+    }
+    return 1;
+}
+
+/* Cancels c and next ones: `count` of them, or for count < 0 all those before a call or the end. young: only those
+ * whose window starts before the frame 2. Returns the first cancel left, 0 when the table is full. */
+__attribute__((optimize("O2"), noinline)) static Cancel *ai_collect_list(struct ai_collect *w, Cancel *c, s32 count, s32 young)
+{
+    Player *self = D_80243934;
+    s32 frame = self->anim_frame;
+
+    for (;; c++) {
+        s32 next;
+        Move *m;
+
+        if (count < 0) {
+            if (c->type == 0x8000 || c->type == 0x800D)
+                return c;
+        } else if (count-- == 0)
+            return c;
+        if (frame < c->frame_min || frame > c->frame_max || (young && c->frame_min >= 2))
+            continue;
+        if (c->key_test != 0) {
+            if (c->key_test != w->key) {
+                w->key = c->key_test;
+                w->key_ok = hit_cond_test(self, D_8024392C, c->key_test);
+            }
+            if (w->key_ok == 0)
+                continue;
+        }
+        next = c->next;
+        if (((u32)(next - 0x1235) <= 0x1252 - 0x1235 || next == 0xEDC || next == 0x3B9 || next == 0x4C7)
+            && !ai_next_allowed(next))
+            continue;
+        if (c->cond != 0 && !cancel_cond_test((u8 *)c, self, (Player *)D_8024392C))
+            continue;
+        if (w->n >= 0xB4)
+            return 0;
+        m = (Move *)moves_ps1_dir_get(D_80243930->unk_010, next);
+        w->cand->move = (u8 *)m;
+        if (AS(s32, m->attrs) & 0x800000)
+            continue;
+        if (w->avoid && (u8 *)m == (u8 *)D_80243930->unk_090) {
+            w->avoid = 0;
+            continue;
+        }
+        w->cand->state = 0;
+        w->cand->cancel = c;
+        w->cand++;
+        w->n++;
+    }
+}
+
+/* All the lists of a move. Returns the last cancel seen, a call or the end apart; 0 when the table is full. */
+static Cancel *ai_collect_move(struct ai_collect *w, Cancel *rec, s32 young)
+{
+    Cancel *c = rec, *end;
+
+    while (rec->type != 0x8000) {
+        if (rec->type == 0x800D) {
+            c = ai_collect_list(w, (Cancel *)port_cancel_call(rec), rec->count, young);
+            if (!c)
+                return 0;
+            rec++;
+        } else {
+            end = ai_collect_list(w, rec, -1, young);
+            if (!end)
+                return 0;
+            rec = end;
+            c = end - 1;
+        }
+    }
+    return c;
+}
+
+s32 ai_collect_candidates_maybe(void)
+{
+    Player *self = (Player *)D_80243934;
+    struct ai_collect w;
+    Cancel *c;
+    Move *cur;
+
+    w.cand = D_80304F28;
+    w.n = 0;
+    w.key = 0;
+    w.avoid = (rand() & 7) != 0 || D_80243522[0] != 0;
+    c = ai_collect_move(&w, (Cancel *)D_80243930->unk_088->cancels, 0);
+    if (c && c->frame_min <= self->anim_frame && c->frame_max >= self->anim_frame) {
+        cur = (Move *)moves_ps1_get(self->slot, c->next);
+        if ((u8 *)cur != (u8 *)self->move)
+            ai_collect_move(&w, (Cancel *)cur->cancels, 1);
+    }
+    if (D_80243930->unk_0BC != 0) {
+        D_80243930->unk_0AC = w.n;
+        w.n -= ai_entries_clear_if_maybe(D_80243930->unk_0BC);
+    }
+    return w.n;
+}
+#else
 s32 ai_collect_candidates_maybe(void)
 {
     s32 avoid;
@@ -1649,6 +1783,7 @@ end:
     }
     return n;
 }
+#endif
 
 s32 hit_cond_test(Player *a, s32 arg1, s32 arg2);
 s32 rand(void);

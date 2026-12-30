@@ -251,7 +251,11 @@ long long fighter_cancel_step(Player *a, Player *b)
             reaction_choose(a, b);
             a->move_change_kind = 1;
             r = 0;
+#ifdef PORT_PS1
+            if (port_unknown_alone(a->slot)) {
+#else
             if (a->character == 0x21) {
+#endif
                 if (a->unk_3D4 == 0)
                     r = a->got_hit != 0;
             } else {
@@ -373,6 +377,10 @@ s32 hit_cond_test(Player *a, Player *arg1, s32 arg2)
 
     if (c == 0)
         return 1;
+#ifdef PORT_PS1
+    if (port_one && ((c >= 0x64 && c < 0x85) || (c >= 0xA7 && c < 0xC9)))
+        return 0;               /* what asks for a given partner */
+#endif
 
     if (c >= 0xEB) {
         if (c == 0xEB) {
@@ -1151,12 +1159,19 @@ void fighter_move_advance(Player *a, Player *b)
             *(s32 *)((a->slot << 2) + D_80242EA0 + 8) = 1;
         } else {
             if (AS(u16, a->unk_15E) != 0) {
-#ifndef PORT_PS1
+#ifdef PORT_PS1
+                a->table = unknown_style_next(a->slot, a->table);
+#else
                 a->table = ((s16 (*)(s32, s32))char_variant_pick)(a->table, (s16)AS(u16, a->unk_15E));
-                move_ptrs_fill(a);
 #endif
+                move_ptrs_fill(a);
+#ifdef PORT_PS1
+            } else if (!port_alone(a->slot)) {  /* in a player's team Unknown changes like the others */
+                rules_code.tag(a->slot);
+#else
             } else if (a->character != 0x21) {
                 swap_tag_partner(a->slot);
+#endif
                 a->unk_1302 = 1;
                 fighter_opponent_angle_update(a, b);
             }
@@ -2557,6 +2572,12 @@ s16 fighter_screen_side_get(s32);
 void ai_pad_update_relay_maybe(Player *, u16 *, u16 *);
 void fighter_apply_input(Player *, s16, u16, u16);
 
+#ifdef PORT_PS1
+/* The code of the computer is in memory only for the modes where it can play (port/rules.c). */
+#define ai_pad_update_relay_maybe(p, held, pressed) \
+    (port_rules.ai ? ai_pad_update_relay_maybe(p, held, pressed) : (void)(*(held) = *(pressed) = 0))
+#endif
+
 void fighter_input_update(Player *p)
 {
     u16 sp10;
@@ -2627,7 +2648,11 @@ void fighter_apply_input(Player *p, s16 n, u16 a2, u16 a3)
     {
     s32 k0 = p->slot;
     t1 = a3;
+#ifdef PORT_PS1
+    if ((*(u32 *)((k0 << 2) + (u32)D_80243598) >= 0x1D15) || D_802435DC != 0 || port_one) {   /* nobody to call in */
+#else
     if ((*(u32 *)((k0 << 2) + (u32)D_80243598) >= 0x1D15) || D_802435DC != 0) {
+#endif
         t2 = a2 & 0xFF7F;
         t1 = a3 & 0xFF7F;
     }

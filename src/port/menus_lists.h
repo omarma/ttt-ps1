@@ -13,6 +13,12 @@
     REC(4, 3, 0, 227, 10, 0, 0, NO_HALF),
     REC(5, 3, 0, 227, 11, 0, 0, NO_HALF),
     0xFFFF,
+    /* Selection of VS BATTLE: the logo of the title, in the place of the moving background; then as the next one */
+    REC(0, 2, 0, 227, 8, 1, 0, NO_HALF),
+    REC(1, 2, 0, 227, 9, 1, 0, NO_HALF),
+    REC(2, 2, 0, 227, 10, 1, 0, NO_HALF),
+    REC(3, 2, 0, 127, 11, 1, 0, NO_HALF),
+    REC(3, 2, 128, 227, 13, 1, 0, NO_HALF),
     /* Character select (scene 5) */
     REC(6, 3, 128, 159, 13, 1, 128, 0),
     REC(8, 3, 0, 159, 8, 0, 40, NO_HALF),
@@ -28,6 +34,7 @@
     REC(13, 3, 128, 159, 12, 1, 192, 0),
     REC(13, 3, 192, 223, 12, 1, 224, 0),
     REC(14, 3, 192, 223, 13, 1, 160, 0),
+    REC(15, 3, 192, 223, 13, 1, 192, 0),
     0xFFFF,
     /* Rankings and records (scene 7) */
     REC(8, 2, 0, 23, 13, 1, 0, 0),
@@ -54,7 +61,7 @@
     REC(13, 3, 64, 95, 15, 1, 32, 0),
     REC(13, 3, 128, 159, 15, 1, 64, 0),
     REC(13, 3, 192, 223, 15, 1, 96, 0),
-    REC(14, 3, 192, 223, 10, 1, 128, 0),
+    REC(14, 3, 192, 223, 14, 1, 96, 0),     /* clear of the scenery (decor_ranks_load) */
     REC(15, 3, 192, 255, 15, 1, 128, NO_HALF),
     0xFFFF,
     /* Champion / New Record screen (scene 8, sub-state < 4) */
@@ -64,7 +71,11 @@
     REC(3, 2, 0, 227, 15, 1, 0, 0),
     0xFFFF,
     /* Ending credits (scene 8, sub-state >= 4) */
+#ifdef PORT_CREDITS_TEXT
+    REC(14, 0, 0, 11, 10, 1, 0, 0),     /* clear of the banner, shown after the reading */
+#else
     REC(14, 0, 0, 11, 12, 1, 0, 0),
+#endif
     FLAMES,
     0xFFFF,
     /* Final stage after VS (scene 4, sub-state >= 4, D_802FE244 >= 7) */

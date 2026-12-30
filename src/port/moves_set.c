@@ -1,9 +1,9 @@
 /* Move tables of a match, reduced to what its four fighters can use.
  *
  * ttt-moveset.bin (installer/convert/moves_build.py) holds the arcade tables, flat, and for each character the moves
- * it can reach by itself and under the blows of each opponent. moves_ps1_match_build() streams these tables once,
- * from their packed copy (the section `load`), at the end of the fighters' loading, and keeps in `moves_dyn`, from
- * the start:
+ * it can reach with each partner and under the blows of each opponent. moves_ps1_match_build() streams these tables
+ * once, from their packed copy (the section `load`), at the end of the fighters' loading, and keeps in `moves_dyn`,
+ * from the start:
  * - moves, cancels, hit lists, property lists, u16 lists, reaction sets, one directory per fighter;
  * - then LATE_SIZE bytes for moves outside the set; the rest is lent to the animation store.
  *
@@ -18,7 +18,7 @@
 #include "port_ps1.h"
 #include "ps1_asm.h"
 
-#define SET_MAGIC       0x3345534Du     /* "MSE3" */
+#define SET_MAGIC       0x3445534Du     /* "MSE4" */
 #define SET_LOGICAL     5792u           /* the arcade ones, then those that the guests inflict */
 #define SET_WORDS       181u            /* bit table of the logical moves */
 #define SET_POSES       434u
@@ -29,7 +29,11 @@
 #define LATE_SIZE       8192u
 #define LATE_WORST      3840u           /* one move with the longest lists */
 #define LATE_MAX        128u
+#ifdef PORT_CREDITS_TEXT
+#define FULL_SIZE       (625u * 1024u)  /* with the room of the replays of the end credits */
+#else
 #define FULL_SIZE       (516u * 1024u)
+#endif
 #define POOL_SIZE       FULL_SIZE
 #define CHUNK_SIZE      8192u
 #define CHUNKS_MAX      200u
@@ -83,8 +87,9 @@ static struct {
 
 static s32 g_fd;
 static u8 g_built;
-static u8 g_tables[4], g_n_tables;
-static struct dir *g_dir[4];
+u8 match_tables[PLACES], match_places;  /* move tables of the two fighters of side 0, of side 1, then one more style of
+                                         * the last opponent (unknown.c) */
+static struct dir *g_dir[PLACES];
 static u32 g_phys[PHYS_WORDS];          /* physical moves of the set */
 static u16 g_phys_rank[PHYS_WORDS];
 static u32 g_moves_off, g_moves_n;
@@ -184,7 +189,8 @@ struct work {                           /* in port_scratch_lo() */
     struct marks list[LISTS];
     u32 react[LIST_WORDS / 8u];
     u16 react_rank[LIST_WORDS / 8u];
-    u32 sel[4][SET_WORDS];
+    u32 sel[PLACES][SET_WORDS];
+    u8 same[PLACES];                    /* the first place whose set serves for this one */
     u32 chunk[CHUNKS_MAX];              /* places of the packed chunks, one more than there are */
 };
 
@@ -207,20 +213,20 @@ OVL_MATCH static u16 *index_of(u32 i)
  * block per table, unpacked at the start of moves_dyn, still empty. Then the places of the chunks. */
 OVL_MATCH static void select_moves(struct work *w)
 {
-    u32 at[128], i, j, k, n = g_hdr.tables, prev = 0xFFFFFFFFu, done = 0;
-    u32 raw = SET_LOGICAL * 2u + (1u + n) * SET_WORDS * 4u;
+    u32 at[128], i, j, k, m, n = g_hdr.tables, prev = 0xFFFFFFFFu, done = 0;
+    u32 raw = SET_LOGICAL * 2u + 2u * n * SET_WORDS * 4u;
     const u32 *bits = (const u32 *)(moves_dyn + SET_LOGICAL * 2u);
 
     if (n + 1u > 128u)
         moves_fault(8, n);
     file_read(g_hdr.load, (n + 1u) * 4u, at);
     file_read(g_hdr.load + (n + 1u) * 4u, sizeof(w->chunk), w->chunk);
-    while (done != 15u) {                       /* in the order of the file: the disc goes forward */
-        for (i = 4, j = 0; j < 4u; j++)
-            if (!(done >> j & 1u) && (i == 4u || g_tables[j] < g_tables[i]))
+    while (done != (1u << match_places) - 1u) { /* in the order of the file: the disc goes forward */
+        for (i = PLACES, j = 0; j < match_places; j++)
+            if (!(done >> j & 1u) && (i == PLACES || match_tables[j] < match_tables[i]))
                 i = j;
         done |= 1u << i;
-        k = g_tables[i];
+        k = match_tables[i];
         if (k != prev) {
             u8 *packed = moves_dyn + ((raw + 15u) & ~15u);
             file_read(g_hdr.load + at[k], at[k + 1u] - at[k], packed);
@@ -231,9 +237,21 @@ OVL_MATCH static void select_moves(struct work *w)
             k += ((const u16 *)moves_dyn)[j];
             index_of(i)[j] = (u16)k;
         }
-        for (j = 0; j < SET_WORDS; j++)
-            w->sel[i][j] = bits[j] | bits[(1u + g_tables[(i & 2u) ^ 2u]) * SET_WORDS + j]
-                           | bits[(1u + g_tables[((i & 2u) ^ 2u) + 1u]) * SET_WORDS + j];
+        for (m = 0; m < match_places; m++) {            /* with its partner, then under each opponent */
+            const u32 *b = bits + ((place_tie(i, m) == 1u ? n : 0u) + match_tables[m]) * SET_WORDS;
+
+            for (j = 0; place_tie(i, m) && j < SET_WORDS; j++)
+                w->sel[i][j] |= b[j];
+        }
+    }
+    /* Against the styles of the last opponent, one set serves for all the places with the same table: bind() does not
+     * know which side a slot belongs to. */
+    for (i = 0; i < match_places; i++) {
+        for (m = 0; m < i && (match_styles == 0 || match_tables[m] != match_tables[i]); m++)
+            ;
+        w->same[i] = (u8)m;
+        for (j = 0; m < i && j < SET_WORDS; j++)
+            w->sel[m][j] |= w->sel[i][j];
     }
 }
 
@@ -247,8 +265,8 @@ OVL_MATCH static int cancel_kept(const u8 *c)
     if (k == 0 || k > 0x21u || (c[3] & 0x7Fu) == 0x34u || *(const u16 *)c == 0x800Du
         || *(const u16 *)(c + 14) == 0x8000u)
         return 1;
-    for (i = 0; i < 4; i++)
-        if (port_key_table(g_tables[i]) == (s32)(k - 1u))
+    for (i = 0; i < match_places; i++)
+        if (port_key_table(match_tables[i]) == (s32)(k - 1u))
             return 1;
     return 0;
 }
@@ -258,7 +276,7 @@ OVL_MATCH static int cancel_kept(const u8 *c)
  * marked on the way: they come after every list. Returns the end of the copy. */
 OVL_MATCH static u32 stream(const u32 **chunk, u32 count, u32 size, u32 *start, u32 *kept, u32 end, u32 at)
 {
-    u32 *buf = (u32 *)port_scratch_hi(), *packed = buf + (CHUNK_SIZE + 256u + 4u * INDEX_SIZE) / 4u;
+    u32 *buf = (u32 *)port_scratch_hi(), *packed = buf + (CHUNK_SIZE + 256u + PLACES * INDEX_SIZE) / 4u;
     u32 step = CHUNK_SIZE / (32u * size) * 32u, i, j, active = 0;
 
     for (i = 0; i < count; i += step) {
@@ -355,17 +373,22 @@ const void *moves_ps1_guest_script(int id)
     return b + ((const u16 *)b)[4] + ((const u16 *)(b + ((const u16 *)b)[3]))[id & 0xFF] * 4;
 }
 
+/* The last moves looked up: the computer asks for the same ones at each frame. */
+#define MEMO    512u
+static struct { u16 key, move; } g_memo[MEMO];  /* slot and logical number + 1; place among the moves of the set */
+
 static void bind(u32 slot)
 {
     u32 i;
 
+    for (i = 0; i < MEMO; i++)
+        g_memo[i].key = 0;
     g_slot[slot].dir = 0;
-    for (i = 0; g_built && i < g_n_tables; i++)
-        if (g_tables[i] == g_slot[slot].table)
+    for (i = 0; g_built && i < match_places; i++)
+        if (match_tables[i] == g_slot[slot].table)
             g_slot[slot].dir = g_dir[i];
 }
 
-/* g_tables[0..3]: the two fighters of side 0, then those of side 1. */
 OVL_MATCH void OVL_ENTRY(moves_ps1_match_build)(void)
 {
     struct work *w = (struct work *)port_scratch_lo();
@@ -373,16 +396,17 @@ OVL_MATCH void OVL_ENTRY(moves_ps1_match_build)(void)
     const u32 *chunk = w->chunk;
     struct marks *l;
 
-    if (g_n_tables != 4u)
-        moves_fault(4, g_n_tables);
+    if (match_places != 4u)
+        moves_fault(4, match_places);
+    unknown_styles_place();
     clear(w, sizeof(*w));
     clear(g_phys, sizeof(g_phys));
     moves_set_read = 0;
 
     select_moves(w);
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < match_places; i++) {
         const u16 *index = index_of(i);
-        for (j = 0; j < SET_LOGICAL; j++)
+        for (j = 0; w->same[i] == i && j < SET_LOGICAL; j++)
             if (has(w->sel[i], j))
                 g_phys[index[j] >> 5] |= 1u << (index[j] & 31u);
     }
@@ -442,10 +466,14 @@ OVL_MATCH void OVL_ENTRY(moves_ps1_match_build)(void)
         h[3] = (u16)(j / SIZE_REACT + rank_of(w->react, w->react_rank, h[3]));
     }
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < match_places; i++) {
         const u16 *index = index_of(i);
         struct dir *d;
 
+        if (w->same[i] != i) {
+            g_dir[i] = g_dir[w->same[i]];
+            continue;
+        }
         at = round_up(at, 4u);
         d = g_dir[i] = (struct dir *)(moves_dyn + at);
         if (at + sizeof(*d) + SET_LOGICAL * 2u > POOL_SIZE)
@@ -460,7 +488,7 @@ OVL_MATCH void OVL_ENTRY(moves_ps1_match_build)(void)
     }
     at = round_up(at, 4u);
     for (i = 0; i < 4; i++) {
-        k = g_tables[i] - TABLES_TTT;
+        k = match_tables[i] - TABLES_TTT;
         if (k >= 2u || g_voices[k])
             continue;
         if (at + VOICE_SIZE > POOL_SIZE)
@@ -626,7 +654,7 @@ static void set_close(void)
     u32 i;
 
     g_built = 0;
-    g_n_tables = 0;
+    match_places = 0;
     late_clear(0, POOL_SIZE);
     g_voices[0] = g_voices[1] = 0;
     voices_bind();
@@ -643,8 +671,8 @@ void moves_ps1_match_reset(void)
 /* match_load() announces the two fighters of side 0, then those of side 1. */
 void moves_ps1_preload_table(s32 table)
 {
-    if (g_n_tables < 4u)
-        g_tables[g_n_tables++] = (u8)table;
+    if (match_places < 4u)
+        match_tables[match_places++] = (u8)table;
 }
 
 void moves_ps1_fill_slot(s32 slot, s32 table)
@@ -659,13 +687,20 @@ void moves_ps1_fill_slot(s32 slot, s32 table)
 
 void *moves_ps1_dir_get(const void *dir_ptr, s32 n)
 {
-    u32 s = (u32)((const u8 *)dir_ptr - (const u8 *)g_slot) / sizeof(g_slot[0]), un = (u32)n;
-    const struct dir *d = g_slot[s].dir;
+    u32 s = ((u32)dir_ptr - (u32)g_slot) / sizeof(g_slot[0]), un = (u32)n, key = (s << 13 | un) + 1u;
+    u32 k = (un + s * 160u) % MEMO;
+    const struct dir *d;
 
+    if (g_memo[k].key == key)
+        return moves_dyn + g_moves_off + g_memo[k].move * SIZE_MOVE;
+    d = g_slot[s].dir;
     if (un >= SET_LOGICAL)
         moves_fault(8, un);
-    if (d && has(d->bits, un))
-        return moves_dyn + g_moves_off + d->move[rank_of(d->bits, d->rank, un)] * SIZE_MOVE;
+    if (d && has(d->bits, un)) {
+        g_memo[k].key = (u16)key;
+        g_memo[k].move = d->move[rank_of(d->bits, d->rank, un)];
+        return moves_dyn + g_moves_off + g_memo[k].move * SIZE_MOVE;
+    }
     return by_file(g_slot[s].table, un);
 }
 
@@ -715,6 +750,7 @@ void *moves_ps1_unpack_ptr(u32 tok)
     return tok ? by_phys(tok, tok & 0xFFFFu) : 0;
 }
 
+#ifndef PORT_CREDITS_TEXT
 /* End credits: what the loading of a replay finds in place. The arcade loads its two fighters and the effects again
  * each time; the pages between the replays leave them alone (they only copy the frame to the back of the stage), and
  * the fighter of the player is often the same. 0 to 7: sheets of the hit effects, in the order of D_801957C4; 8 and
@@ -771,9 +807,10 @@ OVL_RANKS void OVL_ENTRY(replay_moves_load)(s32 slot)
         credits_list_add(&anims, *(u32 *)moves_ps1_unpack_ptr(moves.v[i]));
     OVL_ENTRY(credits_anims_load)(&anims);
 }
+#endif
 
 /* The pool (over 240 KiB) lent to the attract movies, outside the matches. */
-void *moves_ps1_mdec_buf(void)
+OVL_ATTRACT void *OVL_ENTRY(moves_ps1_mdec_buf)(void)
 {
     moves_ps1_init();
     set_close();

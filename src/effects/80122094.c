@@ -169,6 +169,7 @@ typedef struct Rec_80122440 {
     s32 w[4];
 } Rec_80122440;
 
+#ifndef PORT_CREDITS_TEXT
 /* Copies 20 blocks of 16 bytes from D_802F3010 + arg0*320 to D_802F1FD0, then copies 120 words from D_802F2110 +
    arg0*480 to D_802F1DF0, and sets D_802437E8 according to arg1. */
 void camera_table_refill(s32 arg0, s32 arg1)
@@ -203,6 +204,7 @@ void camera_table_refill(s32 arg0, s32 arg1)
 
     D_802437E8 = (s32)D_802F1DF0 + ((0x77 - (s16)arg1) << 2);
 }
+#endif
 
 void fx_scatter_rec_init(void) {
     *D_802437E0 = 1;
@@ -319,6 +321,7 @@ typedef struct Rec_801227C8 {
     s32 w[4];
 } Rec_801227C8;
 
+#ifndef PORT_CREDITS_TEXT
 /* Copies 20 blocks of 16 bytes from D_802F1FD0 to D_802F3010 (shifted by arg0 * 320), then fills 120 words of
    D_802F22EC from the queue D_802437E4 (ring D_802F1DF0). */
 void camera_table_fill(s32 arg0)
@@ -355,6 +358,7 @@ void camera_table_fill(s32 arg0)
         q = q - 1;
     } while (cnt > 0);
 }
+#endif
 
 void fx_scatter_rec_enabled_set(void) {
     *D_802437E0 = 1;

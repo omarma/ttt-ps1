@@ -9,12 +9,13 @@ body:
         ### Read this first: what the PS1 cannot do is already known
         The arcade board is faster and has twice the memory, so this version gives things up on purpose. They are all listed, with measurements, in **[SACRIFICES.md](https://github.com/omarma/ttt-ps1/blob/main/SACRIFICES.md)**. **These are not bugs, and reports about them will be closed:**
 
-        - **Speed**: slower than the arcade, about 88% on a real console.
-        - **Loading**: about 18 seconds before each fight on a real console, and a pause between rounds when Mokujin, Tetsujin or Unknown changes style.
+        - **Speed**: on a real console, 58 to 60 frames a second on average, and down to about 51 for a moment in some fights.
+        - **Loading**: about 18 seconds before each fight on a real console, and a pause between rounds when Mokujin, Tetsujin or a player's Unknown changes style.
         - **Arenas**: a blurrier picture around the arena instead of 3D scenery; nothing moves in it; no snow, storm or lightning; simpler floors.
         - **Fighters**: hands with two poses, fewer polygons on some heads, limbs slightly off, no ghost wolf for Unknown.
-        - **Sound**: rougher effects and voices, music that stops while loading, no music in the credits.
-        - **Heavy teams**, mostly with King: duller sound, sometimes a dark arena with only the floor lit.
+        - **Sound**: rougher effects and voices, music that stops while loading.
+        - **Credits**: text on black, without the replays of the fights.
+        - **Heavy teams**, mostly with King: duller sound. With Dr. Bosconovitch or Gon as well, sometimes a dark arena with only the floor lit.
         - **Character select**: portraits only, no fighters in 3D.
 
         You know how to bring one of them back? That is welcome: use **Fewer sacrifices** instead.
@@ -58,7 +59,8 @@ body:
     attributes:
       label: Version
       options:
-        - v1.0.0 (latest release)
+        - v1.1.0 (latest release)
+        - v1.0.0
         - Built from the source code (give the commit below)
         - I don't know
     validations:

@@ -2296,6 +2296,7 @@ typedef struct {
 extern Blk_80121B28 D_802EF940_r[][40] ALIAS("D_802EF940"); /* rows of 40 blocks (960 bytes) */
 extern Blk_80121B28 D_802EE680_b[] ALIAS("D_802EE680");
 
+#ifndef PORT_CREDITS_TEXT
 /* Copies 40 24-byte blocks from D_802EE680 into row arg0 of D_802EF940, then 120 words backwards from the ring
    buffer pointer D_802437C4 (wrapping inside D_802EE4A0) into row arg0 of D_802EEC1C. */
 void effects_copy_blocks_and_ring(s16 arg0)
@@ -2345,6 +2346,7 @@ void effects_restore_blocks_and_ring(s16 arg0, s16 arg1)
     }
     fx_replay_frame_rd = (s32)(D_802EE4A0 + (0x77 - arg1));
 }
+#endif
 
 void fx_replay_rec_init(void) {
     *D_802437C0 = 1;

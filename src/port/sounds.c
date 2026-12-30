@@ -27,6 +27,11 @@
  * time, ahead of the playback, followed by a block that stops the voice if the next ones come too late. The position
  * of the playback is reckoned in VBlanks.
  *
+ * On the console some matches had sounds cut short that an emulator plays whole. Nothing here trusts the SPU any more:
+ * the samples are read back once written, the codes are read until two reads agree, a voice starts once its first
+ * blocks have landed, and the level of its envelope tells every frame whether it still plays. A voice that is silent before
+ * its end starts again from where it should be, SOUND_TRIES times at most. SYSTEM INFO shows what was met.
+ *
  * Tables and buffers lie in the RAM of the simulated H8, where the game uses nothing between 0x600 and 0x2000. */
 #include "port.h"
 #include "ps1_asm.h"
@@ -34,6 +39,7 @@
 
 extern u8 char_select[], char_variants[], camera_scripts[];
 extern u32 frame_vblanks;
+extern volatile u32 spu_rereads;
 
 #define HEADER          12288u          /* bytes before the samples */
 #define UNIT            64u             /* sample positions and lengths in the file */
@@ -61,7 +67,7 @@ extern u32 frame_vblanks;
 #define RING            128u            /* blocks */
 #define RINGS_SIZE      (STREAMS * RING * 16u)
 #define RINGS_AT        (SPU_END - RINGS_SIZE)          /* in a match */
-#define FILL            48u             /* blocks written at once, at most */
+#define FILL            32u             /* blocks written at once, at most: more than a frame of the fastest sound */
 
 #define VOICE(k, r)     HW16(0x1F801C00u + 16u * (k) + (r))
 #define KEY_ON          HW16(0x1F801D88)
@@ -75,11 +81,19 @@ struct sound {                          /* in sound RAM; at: address / 8 */
     u16 id, pitch, at;
 };
 struct stream {
-    u16 from;                           /* next codes in sound RAM (address / 8), 0 = nothing left */
+    u16 from;                           /* next codes in sound RAM (address / 8) */
+    u16 first;                          /* its first codes */
+    u16 id;
     u16 at;                             /* next block of the ring */
     u16 rate;                           /* 1/256 block played per VBlank */
+    u8 state;
+    u8 tries;                           /* starts again */
     s32 ahead;                          /* 1/256 block written and not played yet */
 };
+enum { IDLE, FILLING, WRITTEN };        /* WRITTEN: up to its end */
+#define SOUND_TRIES     3u
+#define STARTS          2u              /* sounds started in one frame, at most: each costs it 5 to 10 scanlines */
+#define END_MARK        0xFFu           /* low half of the word after the last block */
 
 #define sounds          ((struct sound *)(h8_ram + 0x600))      /* SOUNDS_MAX */
 #define pairs           ((u16 *)(h8_ram + 0xC00))       /* 4 books x 256: four codes to four SPU samples */
@@ -94,7 +108,16 @@ static u8 echo_age;
 static u16 echo_id;
 static u32 sound_vblanks;
 u32 sound_count, sound_end, sound_bank, sound_dropped;      /* last match */
-u32 sound_plays, sound_missing, sound_missing_id, sound_last_id, sound_late;
+u32 sound_plays, sound_missing, sound_missing_id, sound_last_id;
+/* SYSTEM INFO, since the boot; the voices, in the matches only. */
+u32 sound_late;                         /* the blocks came too late */
+u32 sound_mute_start, sound_mute;       /* silent when first looked at, silent before its end */
+u32 sound_mute_last;                    /* the last one: id << 16 | blocks still to play */
+u32 sound_again, sound_stopped, sound_replaced; /* started again; stopped by the game, or by another sound */
+u32 sound_rereads, sound_bad;           /* codes read again (256 bytes); blocks that cannot be right, played as silence */
+u32 sound_frame_max;                    /* VBlanks between two steps */
+static u8 heard[STREAMS];
+static u8 envelopes;                    /* the SPU does show the level of its envelopes */
 
 void sound_release(void)
 {
@@ -102,7 +125,7 @@ void sound_release(void)
 
     KEY_OFF = (1u << STREAMS) - 1u;
     for (k = 0; k < STREAMS; k++)
-        streams[k].from = 0;
+        streams[k].state = IDLE;
     echo_age = 0;
     sound_count = 0;
     camera_store = 0;
@@ -124,6 +147,28 @@ static u32 sound_volume(u32 k, u32 id)
     return v;
 }
 
+static u32 in_match(void)
+{
+    return sound_count && rings_at == RINGS_AT;
+}
+
+/* n blocks of codes. Two reads can agree on the same mistake (a halfword too many at the start): the heads of the blocks,
+ * which never reach 60 before the end mark, show it nearly always. */
+static void codes_read(u32 from, u32 n)
+{
+    u32 r = spu_rereads, i, tries;
+
+    for (tries = 0; tries < 6u; tries++) {
+        (void)spu_store_read(from * 8u, codes, n * 8u);
+        for (i = 0; i < 2u * n && (codes[i] >> 2 & 63u) < 60u; i += 2u)
+            ;
+        if (i == 2u * n || (codes[i] & 0xFFFFu) == END_MARK)
+            break;
+        sound_rereads++;
+    }
+    sound_rereads += spu_rereads - r;
+}
+
 /* The next n blocks of stream k (a multiple of 16, FILL at most), which do not run past the end of the ring. */
 static void stream_fill(u32 k, u32 n)
 {
@@ -134,21 +179,26 @@ static void stream_fill(u32 k, u32 n)
 
     if (n > RING - s->at)
         n = RING - s->at;
-    spu_store_read_once(s->from * 8u, codes, n * 8u);
-    s->from += n;
+    codes_read(s->from, n);
     for (i = 0; i < n; c += 2, o += 4, i++) {
         u32 a = c[0], b, h = a >> 2 & 63u;
         const u16 *t;
 
-        if (h >= 60u) {                 /* after the last block: how many to go back, 0 = the end */
+        if ((a & 0xFFFFu) == END_MARK) {        /* after the last block: how many to go back, 0 = the end */
             if (a >> 16 == 0)
                 break;
-            s->from -= (u16)(n - i + (a >> 16));
-            spu_store_read_once(s->from * 8u, codes, (n - i) * 8u);
-            s->from += (u16)(n - i);
+            s->from -= (u16)(a >> 16);
+            codes_read(s->from, n - i);
             c = codes;
             a = c[0];
             h = a >> 2 & 63u;
+        }
+        s->from++;
+        if (h >= 60u) {
+            sound_bad++;
+            o[0] = 12;
+            o[1] = o[2] = o[3] = 0;
+            continue;
         }
         b = c[1];
         t = pairs + (a & 3u) * 256u;
@@ -157,8 +207,9 @@ static void stream_fill(u32 k, u32 n)
         o[2] = t[b & 255u] | (u32)t[b >> 8 & 255u] << 16;
         o[3] = t[b >> 16 & 255u] | (u32)t[b >> 24] << 16;
     }
+    s->ahead += i * 256u;
     if (i < n)
-        s->from = 0;
+        s->state = WRITTEN;
     for (; i < n + 4u; i++, o += 4) {   /* end of the sound, or of what is ready */
         o[0] = 0x100;
         o[1] = o[2] = o[3] = 0;
@@ -166,36 +217,105 @@ static void stream_fill(u32 k, u32 n)
     if (s->at == 0)
         blocks[0] |= 0x400;             /* the loop starts here */
     s->at += n;
-    s->ahead += n * 256u;
     if (s->at < RING)
         spu_store_write_late(to, blocks, (n + 4u) * 16u);
     else {
         s->at = 0;
-        if (s->from)
+        if (s->state == FILLING)
             blocks[(n - 1u) * 4u] |= 0x300;     /* back to it */
         spu_store_write_late(to, blocks, n * 16u);
         spu_store_write_late(rings_at + k * RING * 16u, blocks + n * 4u, 64);
     }
 }
 
-static void streams_step(void)
+/* Voice k plays from the start of its ring, which holds its next blocks. Returns its bit for KEY_ON. */
+static u32 stream_go(u32 k)
 {
-    u32 k, n = frame_vblanks - sound_vblanks, busy = 0;
+    struct stream *s = &streams[k];
 
+    s->at = 0;
+    s->ahead = 0;
+    s->state = FILLING;
+    heard[k] = 0;
+    stream_fill(k, FILL);
+    return 1u << k;
+}
+
+/* Voice k is silent before the end of its sound: from where it should be, unless it keeps failing. */
+static u32 stream_cut(u32 k)
+{
+    struct stream *s = &streams[k];
+    u32 left = s->ahead > 0 ? (u32)s->ahead >> 8 : 0;
+
+    if (in_match()) {
+        if (s->ahead < 0)
+            sound_late++;
+        else if (heard[k])
+            sound_mute++;
+        else
+            sound_mute_start++;
+        sound_mute_last = (u32)s->id << 16 | left;
+    }
+    if (s->tries == SOUND_TRIES || s->ahead < -(s32)(6u * s->rate)) {   /* after a long stop its moment is gone */
+        s->state = IDLE;
+        return 0;
+    }
+    s->tries++;
+    sound_again++;
+    s->from = (u32)s->from - s->first > left ? s->from - left : s->first;
+    return stream_go(k);
+}
+
+/* busy: a sound starts in this frame. Returns the voices to start again. */
+static u32 streams_step(u32 busy)
+{
+    u32 k, n = frame_vblanks - sound_vblanks, on = 0;
+
+    if (n == 0)
+        return 0;
     sound_vblanks += n;
+    if (in_match() && n > sound_frame_max)
+        sound_frame_max = n;
     for (k = 0; k < STREAMS; k++) {
         struct stream *s = &streams[k];
 
-        if (s->from == 0)
+        if (s->state == IDLE)
             continue;
         s->ahead -= (s32)(n * s->rate);
-        if (s->ahead < 0) {             /* the voice has stopped on the last block */
-            s->from = 0;
+        if (VOICE(k, 12))
+            heard[k] = envelopes = 1;
+        else if (envelopes) {
+            /* The start may be one VBlank older than reckoned, and a PAL console has 1 % fewer VBlanks a second. */
+            if (s->state == FILLING || s->ahead > (s32)(s->rate + (heard[k] ? 16u : 2u) * 256u))
+                on |= stream_cut(k);
+            else
+                s->state = IDLE;
+            continue;
+        }
+        if (s->state == WRITTEN) {
+            if (!envelopes && s->ahead < 0)
+                s->state = IDLE;
+        } else if (!envelopes && s->ahead < 0) {        /* the voice has stopped on the last block */
+            s->state = IDLE;
             sound_late++;
         } else if (s->ahead <= (busy ? 3 * s->rate : (s32)(72u * 256u))) {      /* one per frame, unless it is urgent */
-            stream_fill(k, 32);
+            stream_fill(k, FILL);
             busy = 1;
         }
+    }
+    return on;
+}
+
+/* From the wait loops of the disc reader (cd_irq, cd_read_at): no frame comes during a load, and the sound that began
+ * it would stop at the end of its ring. */
+void sound_feed(void)
+{
+    u32 on;
+
+    on = streams_step(0);
+    if (on) {
+        spu_store_begun();
+        KEY_ON = (u16)on;
     }
 }
 
@@ -205,7 +325,9 @@ static u32 sound_start(u32 k, u32 id, u32 volume)
     struct stream *s = &streams[k];
     u32 i, pitch;
 
-    s->from = 0;
+    if (s->state != IDLE && s->ahead > (s32)(s->rate + 512u) && in_match())
+        sound_replaced++;
+    s->state = IDLE;
     for (i = 0; sounds[i].id != id; i++)
         if (i >= sound_count)
             return 0;
@@ -213,11 +335,11 @@ static u32 sound_start(u32 k, u32 id, u32 volume)
         return 0;
     pitch = sounds[i].pitch;
     VOICE(k, 0) = VOICE(k, 2) = 0;      /* the ring may still be playing */
-    s->from = sounds[i].at;
-    s->at = 0;
-    s->ahead = 0;
+    s->from = s->first = sounds[i].at;
+    s->id = (u16)id;
+    s->tries = 0;
     s->rate = (u16)(pitch * 421u >> 8); /* 44,100 / 4096 / 28 / 59.8 */
-    stream_fill(k, (3u * s->rate / 256u + 16u) & ~15u);
+    (void)stream_go(k);
     VOICE(k, 6) = (u16)((rings_at + k * RING * 16u) >> 3);
     volume = volume * VOLUME * sound_effects / SOUND_LEVELS;
     VOICE(k, 2) = (u16)volume;
@@ -232,9 +354,12 @@ static u32 sound_start(u32 k, u32 id, u32 volume)
 
 void sound_step(void)
 {
-    u32 k, on = 0, off = 0;
+    const volatile u32 *slots = (const volatile u32 *)(h8_ram + 0x100 + 2u * FIRST_SLOT);
+    u32 k, on = 0, off = 0, starts = 0;
 
-    streams_step();
+    for (k = 0; k < CHANNELS / 2u; k++)
+        on |= slots[k];
+    on = streams_step((on & 0x40004000u) != 0);
     if (echo_age) {
         echo_age++;
         if (echo_age == 1u + 22u)
@@ -252,11 +377,16 @@ void sound_step(void)
             if (sound_age[k] && (!(v & 0x8000u) || ++sound_age[k] == (to < 10u ? SLOT_FRAMES : THUNDER_FRAMES))) {
                 off |= 1u << to;
                 sound_age[k] = 0;
-                streams[to].from = 0;
+                if (streams[to].state != IDLE && in_match())
+                    sound_stopped++;
+                streams[to].state = IDLE;
+                on &= ~(1u << to);
                 *slot = (u16)n;
             }
             continue;
         }
+        if (starts == STARTS)           /* the next frame will answer */
+            continue;
         *slot = (u16)(0x8000u | n);
         sound_age[k] = 1;
         if (to - 5u < 2u)               /* two slots for this voice */
@@ -265,6 +395,7 @@ void sound_step(void)
         bit = sound_start(to, id, sound_volume(k, id));
         if (bit == 0) {
             off |= 1u << to;
+            on &= ~(1u << to);
             if (id != 0x105u && sound_count) {  /* 0x105: silence */
                 sound_missing++;
                 sound_missing_id = id;
@@ -272,6 +403,7 @@ void sound_step(void)
             continue;
         }
         on |= bit;
+        starts++;
         sound_plays++;
         sound_last_id = id;
         if ((k == 1 || k == 2) && H8_REG(0xC)) {
@@ -279,10 +411,12 @@ void sound_step(void)
             echo_age = 1;
         }
     }
-    if (off)
-        KEY_OFF = (u16)off;
-    if (on)
+    if (off & ~on)
+        KEY_OFF = (u16)(off & ~on);
+    if (on) {
+        spu_store_begun();
         KEY_ON = (u16)on;
+    }
 }
 
 /* Slot 0 (cd_music_step): a sequence that is not a track of the disc. */
@@ -293,6 +427,7 @@ void sound_jingle(u32 n)
     if (bit) {
         sound_plays++;
         sound_last_id = SEQUENCE | n;
+        spu_store_begun();
         KEY_ON = (u16)bit;
     }
 }
@@ -357,7 +492,7 @@ static OVL_MATCH void run_end(struct run *r)
         pc_lseek(r->fd, r->bank + HEADER + r->file * UNIT, 0);
         pc_read(r->fd, r->units * UNIT, r->data);
         cd_rings_hold(r->to + r->units * UNIT);
-        spu_store_write(r->to, r->data, r->units * UNIT);
+        spu_store_write_sure(r->to, r->data, r->units * UNIT);
     }
     r->units = 0;
 }
@@ -480,16 +615,16 @@ OVL_MATCH void OVL_ENTRY(sound_match_load)(void)
         /* What the four fighters can ask for. */
         for (i = 0; i < 8u; i++)
             need[i] = list[ALWAYS * 8u + i] | (STAGE_SELECTOR() == THUNDER_STAGE ? list[THUNDER_LIST * 8u + i] : 0u);
+        for (k = 0; k < match_places; k++)
+            for (i = 0; i < 8u; i++)
+                need[i] |= list[(BY_TABLE + match_tables[k]) * 8u + i];
         left = (s32)(RINGS_AT - at) / (s32)UNIT - (s32)cameras;
         for (k = 0; k < 4u; k++) {
             const s32 *sel = (const s32 *)char_select;
             u32 id = ((u8 **)char_variants)[sel[k] * 8 + (sel[4 + k] & 7)][8];
 
-            for (i = 0; i < 8u; i++) {
-                need[i] |= list[(BY_TABLE + animc_tables[k >> 1][k & 1]) * 8u + i];
-                if (id < VOICES)
-                    need[i] |= list[(BY_VOICE + id) * 8u + i];
-            }
+            for (i = 0; id < VOICES && i < 8u; i++)
+                need[i] |= list[(BY_VOICE + id) * 8u + i];
             who[k] = id;
             size[k] = 0;
             for (j = 0; j < k && who[j] != id; j++)

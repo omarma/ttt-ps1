@@ -38,6 +38,7 @@
 #include "ps1_asm.h"
 
 extern u8 char_models[];
+void sound_feed(void);                  /* sounds.c */
 
 #define CD_STAT     (*(volatile u8 *)0x1F801800)    /* write: index, read: status */
 #define CD_REG1     (*(volatile u8 *)0x1F801801)    /* index 0 write: command; read: response FIFO */
@@ -60,6 +61,7 @@ extern u8 char_models[];
 #define ST_DATA         0x40
 #define ST_BUSY         0x80
 
+#define CMD_GETSTAT 0x01
 #define CMD_SETLOC  0x02
 #define CMD_READN   0x06
 #define CMD_PAUSE   0x09
@@ -71,6 +73,9 @@ extern u8 char_models[];
 
 #define MODE_DATA   0xA0            /* double speed, 2,340-byte sectors (header first) */
 #define MODE_XA     0xE8            /* the same, XA sectors of the filter to the SPU */
+
+#define STAT_READ   0x20                /* first byte of the answer to a command */
+#define STAT_SEEK   0x40
 
 #define INT_DATA    1
 #define INT_DONE    2
@@ -167,6 +172,7 @@ void cd_movie_isr(void);
 #define MUSIC_QUIET 10u
 #define MUSIC_LATE  150u             /* seek included */
 #define MUSIC_ANSWER 120u           /* VBlanks before a command without an answer is given up */
+#define MUSIC_START 120u            /* VBlanks before cd_music_start() goes on without the music */
 enum { MUSIC_OFF, MUSIC_MODE, MUSIC_FILTER, MUSIC_LOC, MUSIC_READ, MUSIC_PLAY };
 
 static struct {
@@ -258,15 +264,18 @@ static void cd_ack(u32 flags)
 }
 
 /* Next controller interrupt (its type), its response bytes in cd_resp. An answer that never comes counts as an
- * error: the reader asks again from Setloc. */
-static u32 cd_irq(void)
+ * error: the reader asks again from Setloc. late: longest wait in ticks of timer 2 (8 CPU cycles), 0 = TIMEOUT_IRQ. */
+static u32 cd_irq(u32 late)
 {
-    u32 t, n = 0, k = TIMEOUT_IRQ;
+    u32 t, n = 0, k = TIMEOUT_IRQ, since;
 
+    cd_clock();
+    since = cd_now;
     CD_STAT = 1;
     while ((t = cd_flags()) == 0) {
         cd_clock();
-        if (--k == 0)
+        sound_feed();
+        if (--k == 0 || (late && cd_now - since > late))
             return INT_ERROR;
     }
     while ((CD_STAT & ST_RESPONSE) && n < sizeof(cd_resp))
@@ -293,16 +302,29 @@ static void cd_send(u32 cmd, const u8 *param, u32 n)
     CD_REG1 = (u8)cmd;
 }
 
-/* Command, then its interrupts up to `last` (INT_ACK or INT_DONE); data sectors in between are dropped. */
+/* Command, then its interrupts up to `last` (INT_ACK or INT_DONE); data sectors in between are dropped. While the drive
+ * reads, the acknowledge of a command can get lost (Setloc of a refill, seen in DuckStation: the load stopped for more
+ * than 6 s): it comes within milliseconds, so the command is sent again after ACK_LATE. */
+#define ACK_LATE    2116800u        /* 0.5 s */
+#define ACK_TRIES   8u
+u32 cd_resent;
+
 static u32 cd_command(u32 cmd, const u8 *param, u32 n, u32 last)
 {
-    u32 t;
+    u32 t, tries, from;
 
-    cd_send(cmd, param, n);
-    for (;;) {
-        t = cd_irq();
-        cd_ack(7);
-        if (t == INT_ERROR || t == last)
+    for (tries = last == INT_ACK ? ACK_TRIES : 1u;; cd_resent++) {
+        cd_send(cmd, param, n);
+        cd_clock();
+        from = cd_now;
+        do {
+            t = cd_irq(last == INT_ACK ? ACK_LATE : 0);
+            cd_ack(7);
+            if (last == INT_ACK && t != last && cd_now - from > ACK_LATE)
+                t = INT_ERROR;
+        } while (t != INT_ERROR && t != last);
+        /* an error that the drive reports comes at once */
+        if (t == last || --tries == 0 || cd_now - from <= ACK_LATE)
             return t;
     }
 }
@@ -610,7 +632,7 @@ static void cd_sector(u32 lba)
         cd_ack(7);
     }
     for (;;) {
-        t = cd_streaming ? cd_irq() : INT_ERROR;
+        t = cd_streaming ? cd_irq(0) : INT_ERROR;
         if (t == INT_ACK || t == INT_DONE) {    /* late answers */
             cd_ack(7);
             continue;
@@ -655,8 +677,10 @@ static void cd_read_at(u32 lba, u32 skip, u32 len, u8 *dst)
             if (lba >= h && lba - h < ring_size(f) - 1u) {
                 cd_rings[f].lo = h;     /* the request has gone past the older sectors */
                 cd_waits++;
-                for (k = TIMEOUT; cd_fill == f && cd_rings[f].hi <= lba && --k;)
+                for (k = TIMEOUT; cd_fill == f && cd_rings[f].hi <= lba && --k;) {
                     cd_clock();
+                    sound_feed();
+                }
                 i = ring_find(lba);
             }
         }
@@ -943,19 +967,6 @@ void cd_seek(s32 fd, u32 offset)
     cd_files[fd].pos = offset;
 }
 
-/* Last frames of a screen: the start of pack n goes to the big ring while the pictures go on. Called at each of these
- * frames, `start` on the first one: the music, cut there, stays silent until the loading. */
-void cd_pack_ahead(u32 n, s32 start)
-{
-    cd_quiet = (u32)VSync(-1);
-    if (!start || cd_packs[n] == 0 || ring_base(0) < cd_held)
-        return;
-    cd_stop();
-    cd_rings[0].lo = cd_rings[0].hi = cd_files[CD_RANGE].lba + cd_packs[n];
-    cd_rings[0].used = cd_clock_req;
-    ring_fill(0, 1);
-}
-
 void cd_read(s32 fd, u32 len, void *buf)
 {
     struct cd_file *f = &cd_files[fd];
@@ -1081,7 +1092,7 @@ void cd_music_step(void)
     }
     i = music_ask - MUSIC_FIRST;
     if (music_step == MUSIC_PLAY) {     /* 5 sectors every 2 VBlanks */
-        if (!again && (now - music_since < MUSIC_LATE
+        if (!again && ((s32)(now - music_since) < (s32)MUSIC_LATE   /* < 0: a new video mode clears the count */
                        || music_at + (now - music_since - MUSIC_LATE) * 5u / 2u < music_lba(music_tracks[i].end)))
             return;
         if (music_tracks[i].loop == music_tracks[i].end) {      /* over: the slot says so, as the H8 does */
@@ -1112,4 +1123,27 @@ void cd_music_step(void)
         music_send(CMD_READS, 0, 0, INT_ACK, MUSIC_PLAY);
         break;
     }
+}
+
+/* The music comes with the first picture of the fight. As in Tekken 3 on PS1, the track is asked for once everything is
+ * read, and what follows waits until the drive says that it reads and no longer seeks. */
+void cd_music_start(void)
+{
+    u32 t, seen, now;
+
+    if (music_step == MUSIC_PLAY || !(*(volatile u16 *)(h8_ram + 0x100) & 0xC000u))
+        return;                         /* already there, or none (demo) */
+    ovl_match_end();                    /* the last read of the loading */
+    t = seen = (u32)VSync(-1);
+    cd_stop();                          /* nothing more to read ahead */
+    cd_quiet = t - MUSIC_QUIET;
+    do {
+        cd_music_step();
+        now = (u32)VSync(-1);
+        if (now != seen && music_step == MUSIC_PLAY && !music_wait) {
+            seen = now;
+            if (cd_command(CMD_GETSTAT, 0, 0, INT_ACK) == INT_ACK && (cd_resp[0] & (STAT_SEEK | STAT_READ)) == STAT_READ)
+                return;
+        }
+    } while (music_ask && now - t < MUSIC_START);
 }

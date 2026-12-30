@@ -2,7 +2,7 @@
  * run of empty entries, which point to the previous one, lead straight to the next entry in use. Nearly all of the
  * 1,024 entries are empty and a word of main RAM costs more than the test: the run loop reads eight at a time and
  * compares them with the links they would hold (the top byte of an entry is always zero). It yields as scanline 23
- * approaches, polled every 8 entries as in the arcade code. */
+ * approaches; the arcade code looks every 8 entries, here one run of eight in eight does. */
 #include "port.h"
 
 static inline int deadline_near(void)
@@ -32,7 +32,7 @@ void ot_compact(void)
         for (;;) {
             u32 link = PREV(e);
 
-            if (__builtin_expect(deadline_near(), 0))
+            if (((u32)e & 0xE0) == 0 && deadline_near())
                 return;
             if (e - end < 8)
                 break;

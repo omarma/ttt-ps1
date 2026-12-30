@@ -7,18 +7,23 @@
  * - the part of the VRAM right of the 368-wide framebuffers that the scenery (decor.c) leaves (copied into a small
  *   RAM cache when they start).
  *
- * What finds no room goes to sound RAM. The quality profile is the finest one whose reachable set would fit if the
- * scenery took nothing: it costs the animations no quality, only a longer way. An animation outside the store
- * (missed by the search of the reachable ones, oversized quartet, scenes without a match) is read from the file into
- * the same RAM cache and counted. */
+ * What finds no room goes to sound RAM. The quality profile is the finest one whose reachable set would fit, but for
+ * SPILL_SPARE bytes, if the scenery took nothing: it costs the animations no quality, only a longer way. An animation
+ * outside the store (missed by the search of the reachable ones, oversized quartet, scenes without a match) is read
+ * from the file into the same RAM cache and counted. */
 #include "port.h"
+#include "port_ps1.h"
 #include "ps1_asm.h"
 #include "anim_curves.h"
 
-#define AC_MAGIC        0x32504341u /* "ACP2" */
+#define AC_MAGIC        0x33504341u /* "ACP3" */
 #define AC_KEYS         128u
 #define AC_STEP_MAX     40u
+#ifdef PORT_CREDITS_TEXT
+#define RAM_MAX         (392u * 1024u)  /* with VRAM_SIZE, all that a location can name */
+#else
 #define RAM_MAX         (376u * 1024u)
+#endif
 #define ROW             128u        /* one row of the 64-word wide VRAM strips */
 #define VRAM_SIZE       (960u * ROW)
 #define CACHE_SIZE      (20u * 1024u)
@@ -38,6 +43,8 @@
 #define SPILL_MAX       1088u
 #define SPILL_BLOCK     32u         /* index entries read at once */
 #define SPILL_DATA      (SPILL_INDEX + SPILL_MAX * 8u)
+#define SPILL_SPARE     12288u      /* no coarser profile for so little, the poses of two partners included (8.4 KB): the
+                                     * sounds yield before the animations */
 #define SPILL_UNIT      64u         /* a transfer writes whole blocks: each animation starts on one */
 #define SPILL_END       SPU_CD_BASE /* above: the CD read-ahead (cdrom.c) */
 #define SPILL_LAST      0x66000u    /* some teams take the place of that read-ahead; the sounds get the rest */
@@ -61,7 +68,6 @@ static u32 g_keys[AC_KEYS], g_step;
 static s16 g_profile;               /* -1: no store */
 static u8 g_vram_ready;
 static u8 g_vram_held;              /* the VRAM share waits in port_scratch_hi() (anims_ps1_match_preload) */
-u8 animc_tables[2][2];                   /* move tables of the two sides */
 
 static u32 *g_ram;
 static u32 g_cache[CACHE_SIZE / 4u];
@@ -77,9 +83,17 @@ static u8 g_len[STORE_MAX];         /* record size, units of 64 bytes */
 
 #define ROOTS           8u
 #define BONES           6u
-static struct ac_root g_root[ROOTS];
-static struct ac_bones g_bones[BONES];
-static struct { u32 rom, clock; } g_root_of[ROOTS], g_bones_of[BONES];
+#define LEADS           2u          /* the last decoders run ahead (anims_curves_ahead) */
+static struct ac_root g_root[ROOTS + LEADS];
+static struct ac_bones g_bones[BONES + LEADS];
+static struct { u32 rom, clock; } g_root_of[ROOTS + LEADS], g_bones_of[BONES + LEADS];
+
+/* The animations that play: the last frame asked for, and for how many frames of the game that still counts. */
+static struct lead {
+    u32 rom;
+    s16 t;
+    u8 fresh;
+} g_lead[LEADS];
 
 /* Counters: service menu, or debugger. */
 volatile u32 anims_err, anims_err_info;
@@ -148,7 +162,7 @@ static void vram_rect(RECT *r, u32 row, u32 rows)
 
 /* --- Start-up and match loading. */
 
-void anims_ps1_init(void)
+static void anims_ps1_init(void)
 {
     u8 codes[AC_TABLES * AC_SYMS];
     u32 i;
@@ -180,10 +194,12 @@ static void decoders_close(void)
 
     for (i = 0; i < CACHE_SLOTS; i++)
         g_slots[i].rom = 0;
-    for (i = 0; i < ROOTS; i++)
+    for (i = 0; i < ROOTS + LEADS; i++)
         g_root_of[i].rom = 0;
-    for (i = 0; i < BONES; i++)
+    for (i = 0; i < BONES + LEADS; i++)
         g_bones_of[i].rom = 0;
+    for (i = 0; i < LEADS; i++)
+        g_lead[i].rom = 0;
 }
 
 void anims_ps1_match_reset(void)
@@ -200,12 +216,6 @@ void anims_curves_store_drop(void)
 {
     decoders_close();
     g_profile = -1;
-}
-
-/* Called by match_load() for the two fighters of each side. */
-void anims_curves_match_table(s32 side, s32 member, s32 table)
-{
-    animc_tables[side & 1][member & 1] = (u8)table;
 }
 
 void anims_ps1_vram_drop(void)
@@ -241,18 +251,18 @@ struct load {
     u32 at[AC_LOAD_TABLES + 2u];    /* packed block of each table, one more than there are; number of common ones */
     u32 start[PROFILES * (AC_LOAD_TABLES + 1u)];    /* per profile: common animations, then those of each table */
     u16 common[COMMON_MAX];         /* their ranks, in the order of the disc */
-    u16 list[4][COMMON_MAX];        /* the same for the four tables, by increasing number */
-    u16 lists[4], table[4], tables;
+    u16 list[PLACES][COMMON_MAX];   /* the same for the tables of the match, by increasing number */
+    u16 lists[PLACES], table[PLACES], tables;
 };
 
 /* The tables of the match, in one pass over the disc: w->keys, w->order, the animations that the quartet can reach
- * (w->sel) and, once the profile is known (sizes_read), w->offs. */
-OVL_MATCH static struct load *load_open(const struct work *w)
+ * (w->sel) and, once the profile is known (sizes_read), w->offs. Compiled for size: its window is nearly full. */
+__attribute__((optimize("Os"))) OVL_MATCH static struct load *load_open(const struct work *w)
 {
     struct load *l = (struct load *)port_scratch_hi();
-    u32 n = g_hdr.n, words = (n + 31u) / 32u, tables = g_hdr.tables, i, j, k, at;
-    u32 raw = (1u + tables) * words * 4u + 4u + COMMON_MAX * 2u;
-    u32 *bits = (u32 *)(l + 1);
+    u32 n = g_hdr.n, words = (n + 31u) / 32u, tables = g_hdr.tables, i, j, k, m, at;
+    u32 rows = 2u * AC_LOAD_TABLES * words;
+    u32 *bits = (u32 *)(l + 1), *more = bits + rows, *packed = more + 1u + COMMON_MAX / 2u;
 
     if (tables != AC_LOAD_TABLES)
         fault(9, tables);
@@ -266,29 +276,27 @@ OVL_MATCH static struct load *load_open(const struct work *w)
     for (i = 0; i < 2u * words; i++)
         w->sel[i] = 0;
     for (l->tables = 0, k = 0; k < tables; k++) {
-        u32 *packed = bits + (raw + 3u) / 4u, *more = bits + (1u + tables) * words;
-
-        for (j = 0; j < 4u && animc_tables[j >> 1][j & 1u] != k; j++)
+        for (j = 0; j < match_places && match_tables[j] != k; j++)
             ;
-        if (j == 4u)
+        if (j == match_places)
             continue;
         file_read(g_hdr.load + l->at[k], l->at[k + 1u] - l->at[k], packed);
-        (void)lz4_unpack((const u8 *)packed, (u8 *)bits, (1u + tables) * words * 4u + 4u);
+        (void)lz4_unpack((const u8 *)packed, (u8 *)bits, rows * 4u + 4u);
         if (*more > COMMON_MAX)
             fault(9, *more);
-        (void)lz4_unpack((const u8 *)packed, (u8 *)bits, (1u + tables) * words * 4u + 4u + ((*more * 2u + 3u) & ~3u));
+        (void)lz4_unpack((const u8 *)packed, (u8 *)bits, rows * 4u + 4u + ((*more * 2u + 3u) & ~3u));
         for (j = 0; j < *more; j++)
             l->list[l->tables][j] = ((u16 *)(more + 1))[j];
         l->lists[l->tables] = (u16)*more;
         l->table[l->tables++] = (u16)k;
-        for (j = 0; j < 4u; j++) {              /* its own, then those that each opponent inflicts */
-            const u8 *foe = animc_tables[(j >> 1) ^ 1u];
-            const u32 *a = bits + (1u + foe[0]) * words, *b = bits + (1u + foe[1]) * words;
+        for (j = 0; j < match_places; j++)      /* its own with its partner, then those that each opponent inflicts */
+            for (m = 0; match_tables[j] == k && m < match_places; m++) {
+                u32 tie = place_tie(j, m);
+                const u32 *row = bits + ((tie == 1u ? tables : 0u) + match_tables[m]) * words;
 
-            if (animc_tables[j >> 1][j & 1u] == k)
-                for (i = 0; i < words; i++)
-                    w->sel[i] |= bits[i] | a[i] | b[i];
-        }
+                for (i = 0; tie && i < words; i++)
+                    w->sel[i] |= row[i];
+            }
     }
     return l;
 }
@@ -548,8 +556,8 @@ OVL_MATCH void OVL_ENTRY(anims_ps1_match_preload)(void)
     l = load_open(&w);
     for (k = FIRST_PROFILE;; k++) {
         sizes_read(&w, l, k);
-        animc_dropped = place(&w, &need);
-        if (animc_dropped == 0 || k == g_hdr.profiles - 1u)
+        (void)place(&w, &need);
+        if (need <= SPILL_SPARE || k == g_hdr.profiles - 1u)
             break;
     }
     /* About one team in 600 needs more sound RAM than there is: it fights without scenery rather than lose anything. */
@@ -946,6 +954,7 @@ static const u32 *record(u32 rom)
     return g_cache + s->off * 2u + s->head / 4u;
 }
 
+#ifndef PORT_CREDITS_TEXT
 /* End credits: the animations of the next replay go to the cache in the order of the disc. The index of the file, up
  * to the end of the first profile, waits in the model slots of the resting partners: one seek per animation instead
  * of three. Without a list: the credits begin. */
@@ -989,12 +998,146 @@ OVL_RANKS void OVL_ENTRY(credits_anims_load)(const struct credits_list *l)
         s->clock = ++g_clock;
     }
 }
+#endif
+
+/* A decoder only goes forward. When an animation gives way to another, the game asks for the pose that it would have LEAD
+ * frames later (anim_decode_count3_scaled_pair), then often for its next frames all the same: from AHEAD frames on, a copy
+ * of the decoder jumps, not the decoder itself. */
+#define AHEAD           2
+#define LEAD            16
+
+static void words_copy(u32 *to, const u32 *from, u32 n)
+{
+    const u32 *end = from + n;
+
+    while (from != end)
+        *to++ = *from++;
+}
+
+/* The oldest decoder of the shared ones; the furthest one that can still reach frame t, -1 = none. */
+#define DECODERS(NAME, STATES, OF, SHARED) \
+    static s32 NAME##_oldest(void) \
+    { \
+        s32 i, old = 0; \
+\
+        for (i = 1; i < (s32)SHARED; i++) \
+            if (OF[i].clock < OF[old].clock) \
+                old = i; \
+        return old; \
+    } \
+    static s32 NAME##_best(u32 rom, s32 t) \
+    { \
+        s32 i, best = -1; \
+\
+        for (i = 0; i < (s32)(SHARED + LEADS); i++) \
+            if (OF[i].rom == rom && STATES[i].cur <= t && (best < 0 || STATES[i].cur > STATES[best].cur)) \
+                best = i; \
+        return best; \
+    } \
+    static void NAME##_copy(s32 to, s32 from) \
+    { \
+        words_copy((u32 *)&STATES[to], (const u32 *)&STATES[from], sizeof(STATES[0]) / 4u); \
+        OF[to].rom = OF[from].rom; \
+    }
+DECODERS(root, g_root, g_root_of, ROOTS)
+DECODERS(bones, g_bones, g_bones_of, BONES)
+
+/* A record that needs no reading, 0 = none. */
+static const u32 *record_ready(u32 rom)
+{
+    s32 i = store_find(rom);
+    u32 j;
+
+    if (i >= 0 && g_loc[i] < LOC_VRAM)
+        return g_ram + g_loc[i] * 2u;
+    for (j = 0; j < CACHE_SLOTS; j++)
+        if (g_slots[j].rom == rom)
+            return g_cache + g_slots[j].off * 2u + g_slots[j].head / 4u;
+    return 0;
+}
+
+/* The game has asked for frame t of an animation, the one after its last request or a first one. */
+static void lead_set(u32 rom, s32 t)
+{
+    struct lead *l = 0;
+    u32 k;
+
+    for (k = 0; k < LEADS; k++) {
+        if (g_lead[k].rom == rom && (u32)(t - g_lead[k].t) <= 2u) {
+            l = &g_lead[k];
+            break;
+        }
+        if (g_lead[k].fresh == 0)
+            l = &g_lead[k];
+    }
+    if (l) {
+        l->rom = rom;
+        l->t = (s16)t;
+        l->fresh = 2;
+    }
+}
+
+/* While the game waits: brings the decoders of the leads one frame nearer to the pose that a change of animation would
+ * ask for. One call = one step, 3 to 6 scanlines at most. */
+void anims_curves_ahead(void)
+{
+    static u8 turn;
+    u32 n, k;
+
+    for (n = 0; n < LEADS; n++) {
+        struct lead *l = &g_lead[turn];
+        struct ac_bones *b = &g_bones[BONES + turn];
+        struct ac_root *r = &g_root[ROOTS + turn];
+        const u32 *rec;
+        s32 t, from;
+
+        k = turn;
+        turn = (u8)((turn + 1u) % LEADS);
+        if (l->rom == 0 || (rec = record_ready(l->rom)) == 0)
+            continue;
+        t = l->t + LEAD;
+        if (t > (s32)AC_FRAMES(rec) - 1)
+            t = (s32)AC_FRAMES(rec) - 1;
+        if (g_bones_of[BONES + k].rom != l->rom || b->cur < l->t || b->cur > t) {
+            g_bones_of[BONES + k].rom = 0;
+            from = bones_best(l->rom, t);
+            if (from < 0)
+                continue;
+            bones_copy((s32)(BONES + k), from);
+            return;
+        }
+        if (g_root_of[ROOTS + k].rom != l->rom || r->cur > b->cur) {
+            g_root_of[ROOTS + k].rom = 0;
+            from = root_best(l->rom, b->cur);
+            if (from >= 0) {
+                root_copy((s32)(ROOTS + k), from);
+                return;
+            }
+        }
+        if (b->cur < t) {
+            ac_bones_advance(b, rec, b->cur + 1);
+            if (g_root_of[ROOTS + k].rom)
+                ac_root_advance(r, rec, b->cur);
+            return;
+        }
+    }
+}
+
+/* A frame of the game ends. */
+void anims_curves_frame(void)
+{
+    u32 k;
+
+    for (k = 0; k < LEADS; k++)
+        if (g_lead[k].fresh)
+            g_lead[k].fresh--;
+}
 
 /* Replaces anim_decode(): frame n of the animation, 3 root values then, for count > 3, 54 angles. */
 void anims_curves_decode(u32 rom, u16 *dst, s32 n, s32 count)
 {
     const u32 *rec;
-    s32 t = n, i, best = -1, old = 0;
+    s32 t = n, i, best;
 
     if (g_fd == 0)      /* the character select can come before any match */
         anims_ps1_init();
@@ -1006,38 +1149,43 @@ void anims_curves_decode(u32 rom, u16 *dst, s32 n, s32 count)
     if (t > (s32)AC_FRAMES(rec) - 1)
         t = (s32)AC_FRAMES(rec) - 1;
 
-    for (i = 0; i < (s32)ROOTS; i++) {
-        if (g_root_of[i].rom == rom && g_root[i].cur <= t && (best < 0 || g_root[i].cur > g_root[best].cur))
-            best = i;
-        if (g_root_of[i].clock < g_root_of[old].clock)
-            old = i;
-    }
+    best = root_best(rom, t);
     if (best < 0) {
-        best = old;
+        best = root_oldest();
         g_root[best].cur = -1;
         g_root_of[best].rom = rom;
+    } else if (best < (s32)ROOTS && t - g_root[best].cur >= AHEAD) {
+        i = best;
+        g_root_of[i].clock = ++g_clock;
+        best = root_oldest();
+        root_copy(best, i);
     }
     g_root_of[best].clock = ++g_clock;
     ac_root_get(&g_root[best], rec, t, dst);
     if (count <= 3)
         return;
 
-    best = -1;
-    old = 0;
-    for (i = 0; i < (s32)BONES; i++) {
-        if (g_bones_of[i].rom == rom && g_bones[i].cur <= t && (best < 0 || g_bones[i].cur > g_bones[best].cur))
-            best = i;
-        if (g_bones_of[i].clock < g_bones_of[old].clock)
-            old = i;
-    }
+    best = bones_best(rom, t);
     if (best < 0) {
-        best = old;
+        best = bones_oldest();
         g_bones[best].cur = -1;
         g_bones_of[best].rom = rom;
         animc_restarts++;
         i = t;
-    } else
+        lead_set(rom, t);
+    } else {
         i = t - g_bones[best].cur;
+        if (best < (s32)BONES) {
+            if (i >= AHEAD) {
+                s32 from = best;
+
+                g_bones_of[from].clock = ++g_clock;
+                best = bones_oldest();
+                bones_copy(best, from);
+            } else
+                lead_set(rom, t);
+        }
+    }
     animc_steps += (u32)i;
     if ((u32)i > animc_steps_max)
         animc_steps_max = (u32)i;

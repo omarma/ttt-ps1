@@ -38,7 +38,11 @@ void sound_channels_arm(void);
 void player_join_timers_clear(void);
 void player_pair_life_save(Player *, Player *);
 void side_pad_flags_update(void);
+#ifdef PORT_PS1
+#define round_end_partner_load_step rules_code.win_load     /* who takes the win pose: a rule of the mode (port/rules.c) */
+#else
 s32 round_end_partner_load_step(Player *, Player *, s32);
+#endif
 void tag_entrance_flag_clear_maybe(void);
 void apply_pending_character_changes(void);
 void pick_pair_state(Player *, Player *);

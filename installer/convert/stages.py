@@ -10,16 +10,18 @@
 5. Palettes of 16 colours, chosen for each tile with more weight on its edges, then put in common.
 
 File: after the 15 floors of floors.py, one block of BLOCK bytes per stage, zero without a printed scenery (stage 14),
-then 15 more for the fights with True Ogre, who puts out the sky and darkens the walls. Little-endian integers:
+then 15 more for the fights with True Ogre, who puts out the sky and darkens the walls. Then the same 30 again for 1 ON 1,
+finer: the room of the partners holds four more pages. Little-endian integers:
     0x000 u8         columns; 0x001 u8 rows; 0x002 u16 first line of the palettes, at x 384, 4 a line
     0x004 s16[6]     heights of the edges of the rows, from top to bottom
     0x010 u8[4]      steps of texels in each row
-    0x014 s16[64][2] contour: x, z of each edge of a column
-    0x114 u16[256]   tile (column x rows + row): v | u / 32 << 8 | page << 11 (a rank in PAGES)
-    0x314 u8[256]    palette of the tile
-    0x414 u8[3]      red, green, blue above the wall: mean of its top line
-    0x417 u8         light of the tiles (128 = as they are); 0: as they are
+    0x014 s16[80][2] contour: x, z of each edge of a column
+    0x154 u16[320]   tile (column x rows + row): v | u / 32 << 8 | page << 11 (a rank in PAGES)
+    0x3D4 u8[320]    palette of the tile
+    0x514 u8[3]      red, green, blue above the wall: mean of its top line
+    0x517 u8         light of the tiles (128 = as they are); 0: as they are
     0x800 u16[480][64] picture at (448, 0); 0xF800 u16[64][64] picture at (384, 256), palettes included
+    0x11800 u16[256][256] picture at (512, 256), in the blocks of 1 ON 1 only
 """
 import math
 import os
@@ -36,17 +38,20 @@ from .arcade_math import main_axis, sin_cos
 from .paths import work
 from .stage_scene import EYE, FLOOR_BLOCK, Scene
 
-FLOORS, BLOCK = 15 * FLOOR_BLOCK, 0x11800
-PAGES = ((448, 0, 256), (448, 256, 224), (384, 256, 64))        # x, y, lines
+FLOORS, BLOCK, FINE_BLOCK = 15 * FLOOR_BLOCK, 0x11800, 0x31800
+FINE = FLOORS + 30 * BLOCK
+# x, y, lines; the last four in 1 ON 1 only
+PAGES = ((448, 0, 256), (448, 256, 224), (384, 256, 64), *((x, 256, 256) for x in range(512, 768, 64)))
+COLUMNS, TILES = 80, 320    # at most
 DISTANCE = 5000.            # from the camera to the middle of the fighters (median of the fights)
 STEPS = 31                  # texels of a tile, plus the one shared with its neighbour
 SCALE_X, SCALE_Y = 503., 415.   # zoom of the fights: pixels per unit at the distance 1
 SAMPLES = 3                 # the picture is drawn 3 x 3 times larger, then averaged
 TOP_ANGLE, SEEN_ANGLE = 24., 15.5   # degrees above the horizon: top of the wall; seen without the camera looking up
-PALETTES = 76               # at most, 4 a line at the bottom of the last page
+PALETTES, FINE_PALETTES = 76, 128   # at most, 4 a line at the bottom of the third page
 DITHER = .7                 # strength of the dithering, in steps of the 5-bit colours
 # Stage and True Ogre: (screen pixels per texel, how much coarser the top row is, palettes at most) instead of the
-# result of `resolution`. In stage 4 a larger choice of palettes groups better, and only 76 of them end up used.
+# result of `resolution`, outside 1 ON 1. In stage 4 a larger choice of palettes groups better, and only 76 of them end up used.
 SETTINGS = {(4, False): (2., 3., 128)}
 
 # Corners (x, z) of the box, by growing angle (0 towards +z, 90 degrees towards +x); or the radius of a round box, for
@@ -117,14 +122,17 @@ def rows(stage, cell, grain, coarser):
     return [(round(a), round(b), steps) for a, b, steps in out]
 
 
-def place_tiles(columns, heights, palette_lines):
+def place_tiles(columns, heights, palette_lines, fine):
     """Places of the tiles in the pages: {(row, column): (page, pile, line)}, or None if they do not fit. A page has 8
     piles; the highest tiles go first, each on the first pile where it fits."""
-    used, places = [[0] * 8 for _ in PAGES], {}
-    room = [PAGES[0][2], PAGES[1][2], PAGES[2][2] - palette_lines]
+    pages = range(len(PAGES) if fine else 3)
+    used, places = [[0] * 8 for _ in pages], {}
+    room = [PAGES[p][2] - palette_lines * (p == 2) for p in pages]
+    if columns > COLUMNS or columns * len(heights) > TILES:
+        return None
     for r in sorted(range(len(heights)), key=lambda r: -heights[r]):
         for i in range(columns):
-            p, u = next(((p, u) for p in range(3) for u in range(8) if used[p][u] + heights[r] <= room[p]), (None, 0))
+            p, u = next(((p, u) for p in pages for u in range(8) if used[p][u] + heights[r] <= room[p]), (None, 0))
             if p is None:
                 return None
             places[r, i] = p, u, used[p][u]
@@ -132,13 +140,15 @@ def place_tiles(columns, heights, palette_lines):
     return places
 
 
-def resolution(stage, cell):
-    """The finest print, from 2 screen pixels per texel, whose tiles and PALETTES palettes fit in the game's room, then
-    the finest top row with it."""
+def resolution(stage, cell, fine):
+    """The finest print, from 2 screen pixels per texel (1 in 1 ON 1), whose tiles and palettes fit in the game's room,
+    then the finest top row with it."""
+    lines = -(-(FINE_PALETTES if fine else PALETTES) // 4)
+
     def fits(grain, coarser):
         heights = [steps + 1 for *_, steps in rows(stage, cell, grain, coarser)]
-        return place_tiles(len(panels(stage, grain)), heights, -(-PALETTES // 4)) is not None
-    grain = 2.
+        return place_tiles(len(panels(stage, grain)), heights, lines, fine) is not None
+    grain = 1. if fine else 2.
     while not fits(grain, 3.):
         grain = round(grain + .02, 2)
     return grain, next(c for c in (1., 1.2, 1.4, 1.6, 1.8, 2., 2.25, 2.5, 3.) if fits(grain, c))
@@ -255,11 +265,12 @@ def make_palettes(images, most):
 arcade_files = lru_cache(None)(Arcade)      # one per process
 
 
-def make_block(stage, true_ogre):
+def make_block(stage, true_ogre, fine):
     """The block of a stage."""
     arcade = arcade_files()
     cell = floor_cell_size(arcade, stage)
-    grain, coarser, most = SETTINGS.get((stage, true_ogre)) or (*resolution(stage, cell), PALETTES)
+    grain, coarser, most = not fine and SETTINGS.get((stage, true_ogre)) or \
+        (*resolution(stage, cell, fine), FINE_PALETTES if fine else PALETTES)
     corners, bands = panels(stage, grain), rows(stage, cell, grain, coarser)
     scene, columns, tiles = Scene(arcade, stage, true_ogre, DISTANCE), len(corners), []
     for image in print_box(scene, corners, bands):
@@ -271,8 +282,8 @@ def make_block(stage, true_ogre):
     used = sorted(set(group))
     lines = -(-len(used) // 4)
     first = 320 - lines
-    places = place_tiles(columns, [steps + 1 for *_, steps in bands], lines)
-    assert columns <= 64 and columns * len(bands) <= 256 and places, f"stage {stage} does not fit"
+    places = place_tiles(columns, [steps + 1 for *_, steps in bands], lines, fine)
+    assert places, f"stage {stage} does not fit"
     struct.pack_into("<2BH", head, 0, columns, len(bands), first)
     struct.pack_into(f"<{len(bands) + 1}h", head, 4, *(top for top, *_ in bands), bands[-1][1])
     head[0x10:0x10 + len(bands)] = bytes(steps for *_, steps in bands)
@@ -284,14 +295,15 @@ def make_block(stage, true_ogre):
         n = numbers[k].astype(np.uint16)
         vram[y + line:y + line + len(n), x + 8 * pile:x + 8 * pile + 8] = \
             n[:, 0::4] | n[:, 1::4] << 4 | n[:, 2::4] << 8 | n[:, 3::4] << 12
-        struct.pack_into("<H", head, 0x114 + 2 * (i * len(bands) + r), line | pile << 8 | page << 11)
-        head[0x314 + i * len(bands) + r] = used.index(group[k])
+        struct.pack_into("<H", head, 0x154 + 2 * (i * len(bands) + r), line | pile << 8 | page << 11)
+        head[0x3D4 + i * len(bands) + r] = used.index(group[k])
     shade = scene.stage.shade
     top = np.concatenate([palettes[group[k]][numbers[k][0]] for k in range(columns)])
     mean = [float(np.mean(top >> shift & 31)) * 255 / 31 for shift in (0, 5, 10)]
-    head[0x414:0x418] = *(round(m * shade / 128) for m in mean), shade & 127
-    block = bytes(head) + vram[:480, 448:512].astype("<u2").tobytes() + vram[256:320, 384:448].astype("<u2").tobytes()
-    assert len(block) == BLOCK
+    head[0x514:0x518] = *(round(m * shade / 128) for m in mean), shade & 127
+    pictures = [vram[:480, 448:512], vram[256:320, 384:448]] + [vram[256:, 512:768]] * fine
+    block = bytes(head) + b"".join(x.astype("<u2").tobytes() for x in pictures)
+    assert len(block) == (FINE_BLOCK if fine else BLOCK)
     return block
 
 
@@ -299,13 +311,13 @@ def main():
     path = work("ttt-floors.bin")
     floors = path.read_bytes()[:FLOORS]
     assert len(floors) == FLOORS, "the floors are made first"
-    data = bytearray(FLOORS + 30 * BLOCK)
+    data = bytearray(FINE + 30 * FINE_BLOCK)
     data[:FLOORS] = floors
-    jobs = [(stage, true_ogre) for true_ogre in (False, True) for stage in CONTOURS]
+    jobs = [(stage, true_ogre, fine) for fine in (True, False) for true_ogre in (False, True) for stage in CONTOURS]
     with ProcessPoolExecutor(min(os.cpu_count() or 1, 8), get_context("spawn")) as pool:
-        for (stage, true_ogre), block in zip(jobs, pool.map(make_block, *zip(*jobs))):
-            at = FLOORS + (stage + 15 * true_ogre) * BLOCK
-            data[at:at + BLOCK] = block
+        for (stage, true_ogre, fine), block in zip(jobs, pool.map(make_block, *zip(*jobs))):
+            at = (FINE if fine else FLOORS) + (stage + 15 * true_ogre) * len(block)
+            data[at:at + len(block)] = block
     path.write_bytes(data)
     print(f"stages: {len(jobs)} printed")
 

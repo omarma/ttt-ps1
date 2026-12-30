@@ -148,6 +148,15 @@ void input_read(void)
             sp[0] = *(volatile u16 *)H8_RAM(0x3140);
             sp[1] = *(volatile u16 *)H8_RAM(0x3142) & 0xFFFF;
         }
+#ifdef PORT_PS1
+        /* But to choose a fighter and to fight, the partners of a side both have a hand on it: menus, continue, name,
+           handicap and stage of VS BATTLE. */
+        for (i = 0; i < 2; i++) {
+            if (*(s16 *)D_8024356A == 5 ? port_vs && ((s32 *)char_select)[0x78 / 4 + i] == 2
+                                        : !(*(s16 *)D_8024356A == 4 && (&human_players_maybe)[i] != 0))
+                sp[i] = *(volatile u16 *)(i * 2 + H8_RAM(0x3140)) | *(volatile u16 *)(i * 2 + H8_RAM(0x3144));
+        }
+#endif
         sp[0] |= (*(volatile u16 *)H8_RAM(0x3140) | *(volatile u16 *)H8_RAM(0x3144)) & 0x8000;
         sp[1] |= (*(volatile u16 *)H8_RAM(0x3142) | *(volatile u16 *)H8_RAM(0x3146)) & 0x8000;
         bits = *(volatile u16 *)H8_RAM(0x3140) >> 15;

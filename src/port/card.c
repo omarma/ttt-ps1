@@ -21,11 +21,13 @@
  * The whole file is linked in the overlay of the title screen: only its few variables stay in memory during the
  * game. */
 #include "port.h"
+#include "settings.h"
 
 s32 VSync(s32);
 void text_printf(const char *fmt, ...);
 void eep_pending_update(void);
 s32 eeprom_write(s32 dst, void *src, s32 len);
+void sound_feed(void);                  /* sounds.c */
 
 #define FRAME           128
 #define SELECT_DELAY    0x40
@@ -55,8 +57,8 @@ struct target {
     u32 id, serial;                     /* of the newest copy found there */
 };
 
-extern u8 D_803A6688[];                 /* settings block */
 extern u16 D_80243834[];                /* free play */
+extern u8 D_802430B2[];                 /* scene before this one */
 
 u8 card_dirty, card_status;
 u32 card_writes;                        /* saves since start-up */
@@ -151,6 +153,7 @@ static s32 frame_read(s32 slot, u32 frame, void *data)
             while (VSync(-1) == v)
                 ;
         }
+        sound_feed();                   /* the sound of the coin: no frame comes during the reading */
         r = frame_try(slot, frame, data, 0);
     }
     return r;
@@ -190,6 +193,15 @@ static void clear(void *p, s32 n)
         *b++ = 0;
 }
 
+static void copy(void *to, const void *from, s32 n)
+{
+    u8 *b = to;
+    const u8 *f = from;
+
+    while (n--)
+        *b++ = *f++;
+}
+
 static u32 save_sum(const struct header *h)
 {
     const u8 *p = (const u8 *)h;
@@ -199,7 +211,7 @@ static u32 save_sum(const struct header *h)
         s = s * 31u + card_data[i];
     for (i = 0; i < 16; i++)
         s = s * 31u + p[i];
-    for (i = 0; i < CARD_OPTS; i++)
+    for (i = 0; i < CARD_OPTS_SUMMED; i++)      /* the next ones apart: v1.0.0 and this version read each other's saves */
         s = s * 31u + h->opts[i];
     return s;
 }
@@ -290,6 +302,29 @@ static void opts_get(u8 *o)
     o[2] = sound_music;
     o[3] = sound_effects;
     o[4] = sound_mono;
+    copy(o + CARD_OPTS_BUTTONS, pad_buttons, sizeof(pad_buttons));
+}
+
+/* Options CARD_OPTS_SUMMED to 11: the buttons as a test version of 29 December 2026 saved them, 0 since. A halfword a player,
+ * ^ 0x78F5: the button of each move, on 3 bits, among bits 8 to 15 of the pad. */
+static void buttons_set(const u8 *o)
+{
+    s32 p, k;
+
+    copy(pad_buttons, o + CARD_OPTS_BUTTONS, sizeof(pad_buttons));
+    for (p = 0; p < 2; p++) {
+        u32 old = o[CARD_OPTS_SUMMED + 2 * p] | o[CARD_OPTS_SUMMED + 2 * p + 1] << 8;
+
+        for (k = 0; k < PAD_MOVES; k++) {
+            u32 set = pad_buttons[p][k] ^ PAD_MOVE(k);
+
+            if (old)
+                set = 0x100u << ((old ^ 0x78F5) >> 3 * (PAD_MOVES - 1 - k) & 7);
+            set &= PAD_FACES | PAD_STICKS;
+            /* These options have no checksum: a move without a button gets its original one. */
+            pad_buttons[p][k] = set & PAD_FACES ? (u16)(set ^ PAD_MOVE(k)) : 0;
+        }
+    }
 }
 
 static void opts_set(const u8 *o)
@@ -304,6 +339,7 @@ static void opts_set(const u8 *o)
     }
     sound_mono = o[4] != 0;
     sound_mono_set();
+    buttons_set(o);
 }
 
 /* First save found -> eeprom[]. 1 when there was one. */
@@ -321,8 +357,7 @@ s32 CARD_ENTRY(port_card_load)(void)
         if (st == CARD_LOADED) {
             for (i = 0; i < SAVE_BYTES; i++)
                 eeprom[2 * i] = card_data[i];
-            for (i = 0; i < CARD_OPTS; i++)
-                card_opts[i] = h.opts[i];
+            copy(card_opts, h.opts, CARD_OPTS);
             card_id = h.id;
             card_serial = h.serial;
             card_opts_due = 1;
@@ -464,8 +499,7 @@ static s32 target_write(void)
     h->version = VERSION;
     h->id = t->id ? t->id : ((u32)VSync(-1) << 12 ^ TIMER_VALUE(1) ^ TIMER_VALUE(2) << 16) | 1;
     h->serial = t->serial + 1;
-    for (i = 0; i < CARD_OPTS; i++)
-        h->opts[i] = card_opts[i];
+    copy(h->opts, card_opts, CARD_OPTS);
     h->sum = save_sum(h);
     if (!frame_write(slot, data_at, f))
         return 0;
@@ -521,12 +555,12 @@ static void card_plugged(void)
     CARD_ENTRY(eep_record2_load)();
 }
 
-/* Black pictures of logo_sequence, on the way to the title: step 0 looks for something to save, step 1 shows it for a
- * second picture. */
+/* Black pictures of logo_sequence, on the way to the title or back to the menu of the modes: step 0 looks for something
+ * to save, step 1 shows it for a second picture. */
 void CARD_ENTRY(port_card_logo)(s32 step, s32 scene);
 void CARD_ENTRY(port_card_logo)(s32 step, s32 scene)
 {
-    if (scene != 2 && scene != 3)
+    if (scene != 2 && scene != 3 && (scene != 14 || D_802430B2[0] < 4))    /* 14: but not on Start */
         return;
     if (step == 0) {
         card_due = 0;

@@ -13,6 +13,13 @@
  * all; after RETRIES, spu_store_read returns 0 (spu_lost, spu_err_info = the address) and the caller takes its data
  * from the disc.
  *
+ * MiSTer's PSX core (probably the SuperStation One too); read in its source (spu.vhd), not seen on a console. The SPU
+ * goes on filling the read FIFO after the end of the DMA, and leaving the read mode empties it only once: a halfword
+ * still on its way lands after that and comes out first at the next read, which is then two bytes late from end to end.
+ * It happens to a few reads in a hundred, and two such reads in a row can agree. When a block read again is the first
+ * one two bytes late, spu_refill is set for good: from then on a read ends when status bit 7 has risen, the FIFO full
+ * and nothing on its way. Not done elsewhere, it would add 30-60 us to every read.
+ *
  * Writes. When the DMA reports its end, the last 50-60 bytes are not in sound RAM yet, and leaving the write mode
  * before they are drops them: the old contents stay, the same on every read. Status bit 7 falls once data is in the
  * FIFO and rises 1150-2000 CPU cycles after the end of the DMA, when the last byte has landed; a short block can end
@@ -20,8 +27,9 @@
  * The waits are bounded, as an emulator may never move the bit (spu_drain_late counts the ends not seen).
  *
  * At boot spu_store_selftest() writes a pattern over 32 KiB of the CD rings, reads it back, then does the same with
- * its complement in 64-byte writes; at the first difference, a BLUE screen (watchdog.c): 1. pass << 24 | sector <<
- * 16 | byte offset, 2. the word written, 3. the word read, 4. words wrong in all, 5. spu_drain_late.
+ * its complement in 64-byte writes. After a difference, all over again with every wait at its longest; if there is
+ * still one, a BLUE screen (watchdog.c): 1. pass << 24 | sector << 16 | byte offset, 2. the word written, 3. the word
+ * read, 4. words wrong in all, 5. spu_drain_late.
  *
  * The music (cdrom.c) reaches the SPU by the CD input: the SPU is not muted and its main volume is up from the boot
  * on (spu_sound_init).
@@ -53,6 +61,7 @@ extern u32 frame_vblanks;
 #define DRAIN_HIGH      0x400
 
 volatile u32 spu_err, spu_err_info, spu_rereads, spu_drain_late, spu_lost;
+u32 spu_rewrites, spu_copy_max;             /* blocks written again; longest wait of spu_store_begun(), unit: 8 CPU cycles */
 static u32 spu_check[(CHECK + 64u) / 4u];   /* a DMA writes up to 60 bytes past its length */
 
 static void spu_fault(u32 code, u32 info)
@@ -64,18 +73,31 @@ static void spu_fault(u32 code, u32 info)
         ;
 }
 
-/* Transfer mode in control bits 4-5 (0 stop, 2 DMA write, 3 DMA read), mirrored by the status once taken. */
+/* Transfer mode in control bits 4-5 (0 stop, 2 DMA write, 3 DMA read), mirrored by the status once taken. A console
+ * does it well within MODE_LATE readings, where libspu gives up. The PS1 emulator of the PSP takes the mode at once but
+ * mirrors it up to 4 ms later, 30 times a sector: after such a late answer, MODE_SHORT readings are enough. Settled by
+ * the end of spu_store_selftest(): from then on, a console always waits for the answer. */
+#define MODE_LATE       3840
+#define MODE_SHORT      64
+
+static s32 mode_end;                    /* readings left when the wait ends; 0 = the whole TIMEOUT, -1 = for good */
+
 static void spu_mode(u32 mode)
 {
     s32 t = TIMEOUT;
 
     SPU_CTRL = (u16)(SPU_ON | mode << 4);
     while ((SPU_STAT & 0x30u) != mode << 4)
-        if (--t < 0)
+        if (--t <= mode_end) {
+            if (t > 0)
+                return;
             spu_fault(1, mode);
+        }
+    if (t < TIMEOUT - MODE_LATE && mode_end == 0)
+        mode_end = TIMEOUT - MODE_SHORT;
 }
 
-/* After the DMA of a write: the end of the data reaches sound RAM. */
+/* After the DMA of a write: the end of the data reaches sound RAM. After a read (spu_refill): the FIFO is full. */
 static void spu_drain(void)
 {
     s32 t;
@@ -88,21 +110,27 @@ static void spu_drain(void)
         spu_drain_late++;
 }
 
-/* A write of spu_store_write_late() ends when the next transfer begins. 16 scanlines after a VBlank, its data has
- * landed. */
+/* A write of spu_store_write_late() ends when the next transfer begins. Its data is known to have landed 2 ms after
+ * its start, if the DMA was over by then: frame_vblanks moves at scanline 23, so that it tells nothing of the time
+ * gone by. Timer 2 counts 8 CPU cycles and wraps every 15 ms, which at worst makes one wait
+ * for nothing. */
+#define LANDED          8192u
 static u8 spu_late;
+static u16 spu_late_start, spu_late_blocks;
 static u32 spu_late_vblank;
 
 static void spu_late_end(void)
 {
     s32 t = TIMEOUT;
+    u32 gone;
 
     if (!spu_late)
         return;
     while (DMA4_CHCR & 0x01000000u)
         if (--t < 0)
             spu_fault(2, 0);
-    if (frame_vblanks == spu_late_vblank || (frame_vblanks == spu_late_vblank + 1u && TIMER_VALUE(1) < 16u))
+    gone = (u16)(TIMER_VALUE(2) - spu_late_start);
+    if (t != TIMEOUT || (gone < LANDED && frame_vblanks - spu_late_vblank < 2u))
         spu_drain();
     spu_late = 0;
 }
@@ -119,6 +147,8 @@ static void spu_dma_go(u32 addr, void *ram, u32 bytes, u32 mode, u32 chcr)
     DMA4_CHCR = chcr;
 }
 
+static u8 spu_refill;                       /* the end of a read waits too (MiSTer's core) */
+
 static void spu_dma(u32 addr, void *ram, u32 bytes, u32 mode, u32 chcr)
 {
     s32 t = TIMEOUT;
@@ -134,7 +164,7 @@ static void spu_dma(u32 addr, void *ram, u32 bytes, u32 mode, u32 chcr)
     while (DMA4_CHCR & 0x01000000u)
         if (--t < 0)
             spu_fault(2, addr);
-    if (mode == 2)
+    if (mode == 2 || spu_refill)
         spu_drain();
     spu_mode(0);
     SPU_DELAY = delay;
@@ -147,7 +177,7 @@ void spu_store_write(u32 addr, const void *src, u32 bytes)
 }
 
 /* For the sounds played during the rounds (sounds.c): the end of the write is not waited for, src must stay as it is
- * until the next transfer; the read is not checked, a wrong word is a click. */
+ * until the next transfer. */
 void spu_store_write_late(u32 addr, const void *src, u32 bytes)
 {
     u32 mask = I_MASK;
@@ -156,14 +186,58 @@ void spu_store_write_late(u32 addr, const void *src, u32 bytes)
     spu_late_end();
     spu_late = 1;
     spu_late_vblank = frame_vblanks;
+    spu_late_start = TIMER_VALUE(2);
+    spu_late_blocks = (u16)((bytes + 63u) >> 6);
     spu_dma_go(addr, (void *)src, bytes, 2, 0x01000201u);
     I_MASK = mask;
 }
 
-void spu_store_read_once(u32 addr, void *dst, u32 bytes)
+/* The first 64 bytes of the last late write (three blocks or more) are in sound RAM: a voice may start on them. The FIFO
+ * of the SPU holds one block: when the second has gone in, the first has left. */
+void spu_store_begun(void)
+{
+    u32 all = spu_late_blocks, gone;
+    s32 t = TIMEOUT;
+
+    if (!spu_late)
+        return;
+    while ((DMA4_CHCR & 0x01000000u) && (DMA4_BCR >> 16) + 2u > all)
+        if (--t < 0)
+            spu_fault(2, 0);
+    gone = (u16)(TIMER_VALUE(2) - spu_late_start);
+    if (gone > spu_copy_max)
+        spu_copy_max = gone;
+}
+
+OVL_ATTRACT void OVL_ENTRY(spu_store_read_once)(u32 addr, void *dst, u32 bytes)
 {
     spu_dma(addr, dst, bytes, 3, 0x01000200u);
 }
+
+/* A write that is read back, 256 bytes at a time, and made again where it differs (whole words). */
+void spu_store_write_sure(u32 addr, const void *src, u32 bytes)
+{
+    const u32 *s = src;
+    u32 o, n, i, tries;
+
+    spu_store_write(addr, src, bytes);
+    for (o = 0; o < bytes; o += CHECK, s += CHECK / 4u) {
+        n = bytes - o < CHECK ? bytes - o : CHECK;
+        for (tries = 0; tries < 8u; tries++) {
+            spu_dma(addr + o, spu_check, n, 3, 0x01000200u);
+            for (i = 0; i < n / 4u && s[i] == spu_check[i]; i++)
+                ;
+            if (i == n / 4u)
+                break;
+            if (tries & 1u) {           /* twice wrong: the write, not the read */
+                spu_store_write(addr + o, s, n);
+                spu_rewrites++;
+            }
+        }
+    }
+}
+
+#define WORD_AT(p)      (((const struct { u32 w; } __attribute__((packed)) *)(p))->w)
 
 s32 spu_store_read(u32 addr, void *dst, u32 bytes)
 {
@@ -188,6 +262,9 @@ s32 spu_store_read(u32 addr, void *dst, u32 bytes)
                 ;
             if (i == n)
                 break;
+            if (spu_check[1] == WORD_AT(d + o + 2) && spu_check[2] == WORD_AT(d + o + 6)
+                && spu_check[1] != spu_check[2])
+                spu_refill = 1;         /* two bytes late */
             if (tries == RETRIES) {
                 spu_lost++;
                 spu_err_info = addr + o;
@@ -263,6 +340,12 @@ void spu_store_selftest(u32 *buf)
             }
         }
     }
-    if (bad)
+    if (bad && mode_end >= 0) {
+        mode_end = -1;
+        spu_refill = 1;
+        spu_store_selftest(buf);
+    } else if (bad)
         port_watch_report(0xC00000u, first, want, got, bad, spu_drain_late);
+    else if (mode_end == 0)
+        mode_end = -1;
 }

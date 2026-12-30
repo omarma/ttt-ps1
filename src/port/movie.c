@@ -33,6 +33,7 @@
 #define MOVIE_DELAY     12              /* DELAY of installer/convert/movies.py */
 #define PER_PICTURE     5               /* sectors in 1/30 s */
 #define RESTARTS        8u
+#define SILENCE_MAX     3u              /* waits of 1 s in a row without the picture, then the read starts again */
 
 struct movie_head {
     u32 magic;                          /* "VID1" */
@@ -48,7 +49,7 @@ struct movie_head {
 extern u8 char_packets[], char_models[];
 extern s32 D_80243110;                  /* frames of the movie, for attract_title_update */
 extern s32 ot_active_buffer;
-void *moves_ps1_mdec_buf(void);
+void *OVL_ENTRY(moves_ps1_mdec_buf)(void);
 s32 VSync(s32 mode);
 
 #define HEAD ((const struct movie_head *)(char_packets + PICTURE_BYTES))
@@ -62,6 +63,7 @@ static struct {
     s32 due;                            /* picture expanded and not shown yet, -1 = none */
     s32 column;                         /* column the MDEC gives, COLUMNS = all given */
     u8 side, restarts;
+    u8 silence;                         /* waits in a row that did not bring the picture */
 } mv;
 
 u32 movie_shown, movie_skipped, movie_holes, movie_waits, movie_stalls;    /* counters */
@@ -82,7 +84,7 @@ OVL_ATTRACT static void mdec_send(const u32 *p, u32 command, u32 words)
     DMA_CHCR(0) = 0x01000201u;
 }
 
-OVL_ATTRACT static void mdec_start(void)
+__attribute__((cold)) OVL_ATTRACT static void mdec_start(void)
 {
     s32 k;
 
@@ -257,7 +259,7 @@ OVL_ATTRACT static void movie_listen(void)
 
     movie_xa += (HW8(0x1F801800) >> 2 & 1u) << 16;
     if (movie_shown % 16u == 15u) {
-        spu_store_read_once(0, heard, 64);
+        OVL_ENTRY(spu_store_read_once)(0, heard, 64);
         for (k = 0; k < 16; k++)
             any |= heard[k];
         movie_xa += any != 0;
@@ -279,7 +281,7 @@ OVL_ATTRACT s32 OVL_ENTRY(movie_start)(s32 film)
     pc_read(fd, sizeof(struct movie_head), char_packets + PICTURE_BYTES);
     if (h->magic != 0x31444956u)
         return 0;
-    mv.words[0] = moves_ps1_mdec_buf();
+    mv.words[0] = OVL_ENTRY(moves_ps1_mdec_buf)();
     mv.words[1] = mv.words[0] + 0x10000 / 2;
     mv.lba = lba + h->film[film][0] * 8u;
     mv.size = h->size[film];
@@ -287,7 +289,7 @@ OVL_ATTRACT s32 OVL_ENTRY(movie_start)(s32 film)
     mv.next = 0;
     mv.sector = mv.offset = 0;
     mv.due = -1;
-    mv.side = mv.restarts = 0;
+    mv.side = mv.restarts = mv.silence = 0;
     movie_shown = movie_skipped = movie_holes = movie_waits = movie_stalls = 0;
     movie_late = movie_faults = movie_xa = movie_damaged = 0;
     mdec_start();
@@ -319,6 +321,7 @@ OVL_ATTRACT s32 OVL_ENTRY(movie_frame)(void)
             return 0;
         }
         cd_movie_read(movie_at + 1u);
+        mv.silence = 0;
     }
     if (mv.due < 0)
         movie_next();
@@ -329,7 +332,11 @@ OVL_ATTRACT s32 OVL_ENTRY(movie_frame)(void)
         return 0;
     }
     if (i < 0) {                        /* nothing to show: the last picture again, this buffer holds an older one */
-        for (c = 0; c < COLUMNS; c++)
+        if (++mv.silence >= SILENCE_MAX) {      /* a lost interrupt: once more; a dead drive: twice, then the title */
+            mv.restarts += RESTARTS / 2u;
+            movie_fault = 1;
+        }
+        for (c = 0; c < COLUMNS && movie_shown; c++)    /* before the first one, both buffers are black */
             column_upload(c);
         DrawSync(0);
         return 1;
@@ -353,5 +360,6 @@ OVL_ATTRACT s32 OVL_ENTRY(movie_frame)(void)
     while ((u32)VSync(-1) == start)     /* two VBlanks a picture: the swap comes with the next one */
         ;
     movie_shown++;
+    mv.silence = 0;
     return 1;
 }

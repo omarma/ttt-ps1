@@ -59,7 +59,7 @@ def main():
     work("PROGRAM.EXE").write_bytes(made[:head["executable"]])
     work("OVL.BIN").write_bytes(made[head["executable"]:])
     work("overlays.json").write_text(json.dumps(head["overlays"]), encoding="utf-8")
-    print(f"program: {head['executable'] // 1024} KB, {len(head['overlays'])} overlays")
+    print(f"program: {head['executable'] // 1024} KB, {len(head['overlays'])} overlays and pieces")
 
 
 if __name__ == "__main__":

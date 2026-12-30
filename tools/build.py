@@ -3,8 +3,8 @@
 
     python3 tools/build.py --rom ROM --psyq FOLDER [--gcc PATH] [--binutils PREFIX]
 
-Written in the output folder: TTT-PS1.EXE, ttt-ovl.bin (the overlays, each one starts on a sector), overlays.tsv (their
-names, offsets and sizes in that file) and ttt.map (the address of everything).
+Written in the output folder: TTT-PS1.EXE, ttt-ovl.bin (the overlays and the pieces of the modes, each one starts on a
+sector), overlays.tsv (their names, offsets and sizes in that file) and ttt.map (the address of everything).
 
 --rom, --psyq, --gcc and --binutils can also come from the environment (TTT_ROM, TTT_PSYQ, TTT_GCC, TTT_BINUTILS), or
 from the file build.ini at the root of the repository, with lines like `rom = /path/of/the/rom.zip`. The command line
@@ -49,14 +49,14 @@ COMPILER = [
     "-fno-reorder-functions", "-fno-merge-constants", "-fcommon", "-fno-ipa-icf",
     # There is no C library behind it
     "-fno-stack-protector", "-fno-tree-loop-distribute-patterns",
-    "-DPORT_PS1"]
+    "-DPORT_PS1", "-DPORT_NO_STAGE"]        # printed scenery: without what only the arcade's 3D scenery needs
 DATA = ["-O2", "-fno-common", "-fno-zero-initialized-in-bss"]
 # Code that runs for every fighter, polygon or picture: for speed. The rest is for size.
 FAST_UNITS = {
     "characters/8010D6D8", "characters/80105B34", "characters/80108208", "stage/80153738",
     "port/anims_curves", "port/flat_floor", "port/menus", "port/moves_set", "port/movie", "port/ot"}
 # Library functions whose calls go through src/port/frame_queue.c (__wrap_NAME) first
-WRAPPED = ["LoadImage", "MoveImage", "MoveImage2", "ClearImage", "ClearImage2", "memcpy", "PutDispEnv"]
+WRAPPED = ["LoadImage", "MoveImage", "ClearImage", "ClearImage2", "memcpy", "PutDispEnv"]
 
 # Size of the linker's table of names. The variables of a file are placed in the order of that table: its size is fixed
 # for the same sources to give the same program whatever the linker.
@@ -167,6 +167,8 @@ class Build:
         includes = [f"-I{self.relative(os.path.join(self.source, d))}" for d in ("", "include", "port", "data")]
         text = self.command(self.options.gcc, *COMPILER, *flags, *includes, "-o", "-", self.relative(source))
         text = overlays.name_jump_tables(overlays.clean(text))
+        if unit.startswith("port/"):
+            text = overlays.without_copies(text)
         if not unit.startswith(("data/", "port/")):
             text = self.plan.arrange(text)
         return self.assemble(f"src/{unit}", text)
@@ -205,16 +207,18 @@ class Build:
         image += bytes(symbols["bss_END"] - LOAD_ADDRESS - len(image))
         self.write("TTT-PS1.EXE", ps_x_exe(image))
         pack, rows = b"", ["overlay\toffset\tsize\n"]
-        for name in self.plan.overlays:
-            data = elf.section(f".ovl_{name}").data
-            assert symbols[f"ovl_{name}_offset"] == len(pack) and symbols[f"ovl_{name}_size"] == len(data)
-            rows.append(f"{name}\t{len(pack):#x}\t{len(data):#x}\n")
+        content = [(f"ovl_{name}", elf.section(f".ovl_{name}").data) for name in self.plan.overlays]
+        content += [(f"rules_{name}", elf.section(f".rules_{name}").data) for name in self.plan.pieces]
+        content += [(f"rules_{name}", data) for name, data in self.plan.rows.items()]
+        for name, data in content:
+            assert symbols[f"{name}_offset"] == len(pack) and symbols.get(f"{name}_size", len(data)) == len(data)
+            rows.append(f"{name.partition('_')[2]}\t{len(pack):#x}\t{len(data):#x}\n")
             pack += data + bytes(-len(data) % overlays.SECTOR)
         self.write("ttt-ovl.bin", pack)
         self.write("overlays.tsv", "".join(rows))
         free = symbols["stack_BOTTOM"] - symbols["bss_END"]
         print(f"{self.path('TTT-PS1.EXE')}: {len(image)} bytes, {free} free below the stack")
-        print(f"{self.path('ttt-ovl.bin')}: {len(self.plan.overlays)} overlays, {len(pack)} bytes")
+        print(f"{self.path('ttt-ovl.bin')}: {len(rows) - 1} pieces, {len(pack)} bytes")
 
 
 def ps_x_exe(image):

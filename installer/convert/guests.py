@@ -13,6 +13,7 @@ guests.pickle   dictionary read by the other converters through load():
     new_moves   physical moves of the logical moves 5515 and following
 ttt-banked.bin  copy of bankedroms.bin with the animations and pictures of the guests in its free end, all zeros in the
                 arcade game. The game reads it in place of the original; fixed places, known by src/port/guests.c.
+                At the very end, the two pads of the options of Tekken 3, for the service menu (src/port/service.c).
 
 Characters 36 and 37 (34 and 35 mean "none" and "random" in the menus), tables of moves 33 and 34, models 0x78 to 0x7B
 (two costumes each). The moves that only a guest makes an opponent suffer become logical moves of their own, the same in
@@ -31,6 +32,7 @@ PORTRAITS, PORTRAIT_SIZE = THUMBNAILS + 2 * THUMBNAIL_SIZE, 0xA000
 CLOUD = PORTRAITS + 2 * PORTRAIT_SIZE                               # of Gon
 NAMES, NAME_SIZE = CLOUD + 0x7000, 0x400
 ANIMATIONS = CLOUD + 0x8000
+PADS = 0x037F8000                                                   # PORT_PAD_PICTURES in src/port_ps1.h
 LOGICAL_ARCADE, LOGICAL = 5515, 5792                                # SET_LOGICAL in src/port/moves_set.c
 TABLES_ARCADE, TABLES = 33, 35
 CHARACTERS = {36: 33, 37: 34}                                       # character: table of moves
@@ -156,12 +158,13 @@ def main():
             disc, guest, header, tekken3_disc.archive_member(archive, 2), moves.scripts)
     put(NAMES + 2 * NAME_SIZE, guest_pictures.name("DR.B"), NAME_SIZE)      # for the menus, which halve the names
     put(CLOUD, guest_pictures.cloud(disc), NAMES - CLOUD)
+    put(PADS, guest_pictures.pads(disc), FREE_END - PADS)                   # for the service menu
 
     end, places, addresses = ANIMATIONS, {}, []
     for frames in animations:
         content = guest_anims.encode_ttt(frames)
         if content not in places:
-            assert len(frames) < 256 and end + len(content) + 0x130 <= FREE_END
+            assert len(frames) < 256 and end + len(content) + 0x130 <= PADS
             put(end, content, len(content))
             places[content] = end
             end += len(content)

@@ -290,12 +290,24 @@ void player_message_draw(u8 *arg0, s32 n, s32 kind)
                 min = q / 60;
             }
         }
+#ifdef PORT_PS1
+        {
+            u32 key[6] = {(u32)count, count < 8 || (*(s32 *)vsync_stamp & 0x20), (u32)y};
+
+            if (port_ui_keep(PORT_UI_TEXT, 7, key))
+                goto kept;
+        }
+#endif
         if (count < 8 || (*(s32 *)vsync_stamp & 0x20)) {
             text_printf(D_8001E834, 0, 0, y, h, count);
         } else {
             text_printf(D_8001E848, 0, 0, y, h);
         }
         text_printf(D_8001E858, 5, 0, y + 0x7F, h - 2, y + 0xA0);
+#ifdef PORT_PS1
+        port_ui_kept();
+    kept:
+#endif
         text_printf(D_8001E868, 5, 0, y + 0x68, h, min, y + 0x88, sec, y + 0xAB, cs);
         break;
     }
@@ -347,6 +359,10 @@ void player_message_kinds(void)
                 }
                 break;
             case 2:
+#ifdef PORT_PS1
+                if (port_vs)            /* nobody is out: the selection comes again */
+                    break;
+#endif
                 if (m->result != 0) {
                     if (m->result != 3 && m->loser == i && (*(s32 *)vsync_stamp & 0x18)) {
                         mode = 3;
@@ -588,6 +604,10 @@ s32 best_time_update(void)
     s32 ok;
     s32 b8;
 
+#ifdef PORT_PS1
+    if (!port_rules.records)
+        return 0;
+#endif
     ok = best_check_80128C6C(&tmp);
     if (ok == 0) {
         return 0;
@@ -674,6 +694,10 @@ s32 ranking_wins_insert_pending(s32 who, s32 a, s32 b, s32 score, s32 c)
     s32 sc;
     s32 i;
 
+#ifdef PORT_PS1
+    if (!port_rules.records)
+        return 0;
+#endif
     if (rank_of2_80128DB8(score) == 0) {
         return 0;
     }
@@ -1017,15 +1041,33 @@ s16 f_ct(s32, s32) ALIAS("char_table_of");
    mokujin_styles_draw() before a match (match_load) and before each following round (mokujin_round_load), then
    mokujin_pick_moveset() gives the style of the round to whoever loads the fighter.
    Unknown follows the same rule in a player's team, with the styles the arcade gives her (not 11, 14 to 17, 20 to
-   22, 27 and 29). Alone, as the last opponent, she fills both places of the team and keeps her own moves. */
+   22, 27 and 29). Alone, as the last opponent, she fills both places of the team, starts each round with her own
+   moves and changes during it (src/port/unknown.c). */
 extern u8 mokujin_style[4];                     /* src/port/memory.c: move table; fighters 0-1: side 0, 2-3: side 1 */
+
+/* Unknown without a partner: only the last opponent, who fills both places of the team. In 1 ON 1 she is a fighter
+ * like the others, as on the PS2: the life of everybody, no recovery. */
+int port_unknown_alone(int side)
+{
+    const s32 *sel = (const s32 *)char_select + side * 2;
+
+    return !port_one && sel[0] == 0x21 && sel[1] == 0x21;
+}
 
 /* k: place in char_select */
 static int style_drawn(s32 k)
 {
     const s32 *sel = (const s32 *)char_select;
 
-    return sel[k] == 0xF || (sel[k] == 0x21 && sel[k ^ 1] != 0x21);
+    return sel[k] == 0xF || (sel[k] == 0x21 && (port_one ? fight_human_mask >> (k >> 1) & 1 : sel[k ^ 1] != 0x21));
+}
+
+int port_table_at(int k)
+{
+    const s32 *sel = (const s32 *)char_select;
+    s32 v = sel[k] * 8 + (sel[4 + k] & 7);
+
+    return style_drawn(k) ? mokujin_style[k] : f_ct(v, sel[k]);
 }
 
 int mokujin_styles_draw(void)
@@ -1034,6 +1076,10 @@ int mokujin_styles_draw(void)
     const s32 *sel = (const s32 *)char_select;  /* 4 characters, then 4 costumes */
 
     for (k = 0; k < 4; k++) {
+        if (port_one && (k & 1)) {      /* the copy */
+            mokujin_style[k] = mokujin_style[k - 1];
+            continue;
+        }
         if (!style_drawn(k))
             continue;
         if (sel[k] == 0x21) {

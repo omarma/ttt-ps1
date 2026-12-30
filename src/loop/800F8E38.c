@@ -206,6 +206,9 @@ void main_800F8E38(void)
         case 13:
             service_update();
             break;
+        case 14:
+            mode_menu_update();
+            break;
 #endif
         case 11:
             scene11_nop();

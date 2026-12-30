@@ -83,17 +83,29 @@ void port_frame_flush(void)
 {
     if (queued) {
         frame_flushes++;
-        while (queued)
+        while (queued) {
             pads_read_ahead();
+        }
     }
 }
+
+/* Lines between which the wait for the next frame prepares the animations: after the scanline 23 where a frame starts,
+ * and early enough for the pads, read in the VBlank. */
+#define AHEAD_FIRST 24u
+#define AHEAD_LAST  240u
 
 void port_frame_commit(void)
 {
     u32 sr;
 
-    while (queued)
+    anims_curves_frame();
+    while (queued) {
+        u32 line = TIMER_VALUE(1);
+
         pads_read_ahead();
+        if (line > AHEAD_FIRST && line < AHEAD_LAST)
+            anims_curves_ahead();
+    }
     sr = irq_off();
     D_802438C4 = 0;
     D_802438C8[0] = (s32)ot_current;
@@ -114,7 +126,8 @@ void port_frame_commit(void)
 
 extern u8 D_80245D80[];
 static s32 third_ot[5] = {10, (s32)(D_802F3D78 + 3 * UI_ROUND)};
-static u8 lists_three, lists_set;
+static u8 lists_three;
+u8 lists_set;                           /* set of the frame being built: also that of the floor (flat_floor.c) */
 
 static int in_round(void)
 {
@@ -128,6 +141,7 @@ s32 port_lists_open(s32 b)
         port_frame_flush();
         DrawSync(0);                    /* the two layouts overlap */
         lists_three ^= 1;
+        port_ui_forget();
     }
     if (!lists_three)
         lists_set = (u8)b;
@@ -141,6 +155,12 @@ u32 port_ui_size(void)
     return lists_three ? UI_ROUND : UI_HALF;
 }
 
+/* Three sets: in a round. */
+int port_ui_round(void)
+{
+    return lists_three;
+}
+
 /* Interface of the frame being built. */
 u32 port_ui_base(void)
 {
@@ -150,8 +170,9 @@ u32 port_ui_base(void)
 /* Before the first packet that has only two buffers: the GPU still draws the other frame that uses this one. */
 void port_frame_gpu_wait(void)
 {
-    while (queued && DrawSync(1) != 0)
-        ;
+    while (queued && DrawSync(1) != 0) {
+        anims_curves_ahead();
+    }
 }
 
 /* May the next frame be built? */
@@ -220,6 +241,5 @@ __attribute__((optimize("O2", "no-tree-loop-distribute-patterns"))) void *__wrap
 
 WRAP3(LoadImage, void *, void *, u32)
 WRAP3(MoveImage, void *, u32, u32)
-WRAP3(MoveImage2, void *, u32, u32)
 WRAP4(ClearImage)
 WRAP4(ClearImage2)

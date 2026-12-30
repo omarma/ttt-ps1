@@ -80,7 +80,26 @@ void round_hud_update_maybe(Player *p, Player *q)
         } else {
             demo_name_plates_draw();
         }
+#ifdef PORT_PS1
+        {
+            /* a mark that blinks is drawn at each frame */
+            u32 key[6] = {(u32)D_802434B0, (u32)D_802434B4, rounds_to_win, (u32)players[0].round_wins, (u32)players[1].round_wins, port_one};
+
+            s32 moves = 0;
+
+            for (i = 0; i < 2; i++)
+                moves |= D_80243C28[i] != players[i].round_wins
+                    || ((&D_80243C20)[i] == 1 && ((&D_80243C30)[i] > 0 || D_80243C48[i] != 1));
+            if (moves)
+                draw_round_win_marks();
+            else if (!port_ui_keep(PORT_UI_MARKS, 0, key)) {
+                draw_round_win_marks();
+                port_ui_kept();
+            }
+        }
+#else
         draw_round_win_marks();
+#endif
         player_message_kinds();
         base = char_select;
         c = (s32 *)base;
@@ -96,6 +115,12 @@ void round_hud_update_maybe(Player *p, Player *q)
                 a = *t / 2;
                 b = 0xF - a;
             }
+#ifdef PORT_PS1
+            if (port_one) {             /* the only bar of a side, between the places of the two */
+                draw_life_bar(i, 0, 8, 1);
+                goto next;
+            }
+#endif
             if (*(s32 *)(k + (u32)base + 0x20) == 0) {
                 draw_life_bar(i, 0, a, 1);
                 if (c[0] == 0x21 && c[1] == 0x21) {
@@ -113,12 +138,29 @@ void round_hud_update_maybe(Player *p, Player *q)
         }
         n = D_802434E0;
         n = n * 6 / 7;
+#ifdef PORT_PS1
+        {
+            u32 key[6] = {(u32)((n - 1) / 60)};
+
+            if (!port_ui_keep(PORT_UI_TIMER, 0, key)) {
+                draw_two_digit_number(0xE1, 0x19, (n - 1) / 60);
+                port_ui_kept();
+            }
+        }
+#else
         draw_two_digit_number(0xE1, 0x19, (n - 1) / 60);
+#endif
         ui_ot = saved;
     }
 }
 
 s32 f_call(s32) ALIAS("sound_entry_play");
+
+#ifdef PORT_PS1
+#define LAST_ROUND (port_rules.last_round ? rounds_max : 99)
+#else
+#define LAST_ROUND rounds_max
+#endif
 
 void round_intro_announce(void)
 {
@@ -131,7 +173,7 @@ void round_intro_announce(void)
     } else if (round_frame[0] == 1) {
 b4:
         a0 = 0x10DA;
-        if (round_no < (s32)rounds_max) {
+        if (round_no < (s32)LAST_ROUND) {
             a0 = 0x103B;
         }
         f_call(a0);
@@ -142,7 +184,7 @@ b4:
         }
     } else if (round_frame[0] == 0x28) {
 b11:
-        if (round_no < (s32)rounds_max) {
+        if (round_no < (s32)LAST_ROUND) {
             { s32 k; u32 b; b = (u32)D_8001121C; k = round_no - 1; f_call(*(u16 *)(k * 2 + b)); }
         }
     }
@@ -164,7 +206,7 @@ void round_start_banner(void)
 {
     if ((round_no == 1 ? round_frame[0] < 0x69 : round_frame[0] < 0x2D)
         && (round_no == 1 ? round_frame[0] >= 0x42 : round_frame[0] >= 6)) {
-        if (rounds_max == 1) {
+        if (LAST_ROUND == 1) {
             f5(D_80011230, 0x5B, 0xDC, 2, 0);
         } else {
             f5(D_80242F18, 0x97, 0xDC, 2, round_no);
@@ -237,6 +279,15 @@ void round_result_banner(void)
             char_record_get(q[w].id_costume);
         }
         f5(D_80011254, 0x88, 0xDC, 2, 0);
+#ifdef PORT_PS1
+        if (port_one) {
+            if (D_802FE218[0x27] != 0 && D_802FE218[0] == 0) {
+                draw_text_scaled((s8 *)"WINNER", w * 0xE0 + 0x4E, 0x82, 2, 0, 0x14);
+                draw_text_scaled((s8 *)"LOSER", l * 0xE0 + 0x57, 0x82, 0xE, 0, 0x14);
+            }
+            return;
+        }
+#endif
         if (D_802FE218[0x27] != 0 && D_802FE218[0] == 0) {
             draw_text_scaled(D_80242F40, w * 0x10E + 0x42, 0x82, 2, 0, 0x14);
             draw_text_scaled(D_80242F48, l * 0xFF + 0x4B, 0x82, 0xE, 0, 0x14);
@@ -260,7 +311,11 @@ void life_ratio_update_maybe(Player *p, Player *q)
     i = 0;
     e = char_select;
 loop:
+#ifdef PORT_PS1
+    if (port_alone(i)) {                /* with a partner, both lives count */
+#else
     if (FIELD(e, s32, 0) == 0x21) {
+#endif
         n = FIELD(e, s32, 0x30);
         d = FIELD(e, s32, 0x50);
         n = n + ((u32)n >> 31);

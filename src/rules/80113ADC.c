@@ -664,7 +664,11 @@ void players_sound_script_reset(void)
         fighter_sound_script_reset(p);
         i++;
         p++;
+#ifdef PORT_PS1
+    } while (i < 4);                    /* as in players_blend_reset_all() */
+#else
     } while (i < 5);
+#endif
 }
 
 void fighter_sound_script_start(void *arg0, s16 arg1, s16 arg2) {

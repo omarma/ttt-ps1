@@ -25,6 +25,11 @@ int port_display_is_368(void)
     return combat_disp_active;
 }
 
+int port_view_width(void)
+{
+    return combat_disp_active ? 368 : 512;
+}
+
 static void fx_slots_select(int combat);
 
 /* Combat data parked right of the 368-wide framebuffers becomes visible again in 512-wide modes: erase it, with the
@@ -86,6 +91,7 @@ void port_display_sync(void)
             stage_textures_load();
         floor_load((u32 *)port_scratch_hi());
         port_shadows_rebuild();         /* the scratch of these loads spans the shadow slots (80108208.c) */
+        cd_music_start();               /* the last read is done; heard before the first picture */
     } else {
         display_mode_set(D_802438A8);
         DrawSync(0);
@@ -110,7 +116,7 @@ static inline __attribute__((always_inline)) s16 scale_x368(s16 x)
     return (s16)((x * 23 + (x >= 0 ? 16 : -16)) >> 5);
 }
 
-__attribute__((optimize("O2"))) static void scale_ui_list(u32 *p, u32 buf_end)
+__attribute__((optimize("O2"))) void port_ui_scale(u32 *p, u32 buf_end)
 {
     u32 *prev = 0, *ft4 = (u32 *)(((u32)D_80243550 + 3u) & ~3u);
     u32 cur_tp = 0;
@@ -122,6 +128,21 @@ __attribute__((optimize("O2"))) static void scale_ui_list(u32 *p, u32 buf_end)
             u32 *q = p + 1;
             u32 c = q[0], tp = cur_tp;
             s32 m = n;
+
+            /* Quads: those of the life bars are at the scale already (life_bars.c). */
+            if (n == 9 && (c >> 26) == 0x2Cu >> 2) {
+                u32 page = p[5];
+
+                if (page & PORT_UI_SCALED) {
+                    p[5] = page & ~PORT_UI_SCALED;
+                    cur_tp = page >> 16 & 0x1FFu;
+                    prev = p;
+                    if (next == 0xFFFFFFu)
+                        break;
+                    p = (u32 *)(0x80000000u | next);
+                    continue;
+                }
+            }
 
             /* Textured sprites, alone or after a texture page word (TSprt), become horizontally scaled POLY_FT4
              * allocated from the active half of D_802F3D78, so that glyphs, timer digits and round marks scale
@@ -232,9 +253,10 @@ __attribute__((optimize("O2"))) static void scale_ui_list(u32 *p, u32 buf_end)
 
 void port_scale_ui_ot(u32 *ui_ot_head, u32 *bg_ot_head)
 {
-    u32 buf_end = port_ui_base() + port_ui_size();
-    scale_ui_list(ui_ot_head, buf_end);
-    scale_ui_list(bg_ot_head, buf_end);
+    u32 buf_end = port_ui_base() + port_ui_size() - (port_ui_round() ? PORT_UI_KEPT : 0);
+    port_ui_scale(ui_ot_head, buf_end);
+    port_ui_scale(bg_ot_head, buf_end);
+    port_ui_link();
 }
 
 /* Combat uses the native 1 MiB hit-FX slots (below). The other scenes that replay fights (scene 8, staff roll) still
@@ -567,10 +589,9 @@ int walk(u32 *list)
     return _cwc(list);
 }
 
-static inline u32 pack_texels(const u16 **src, u32 depth)
+static inline u32 pack_texels(const u16 *src, u32 depth)
 {
-    u32 a = (*src)[0], b = (*src)[1];
-    *src += 2;
+    u32 a = src[0], b = src[1];
     if (depth == 0)
         return (a & 0xF) | ((a >> 4) & 0xF0) | ((b & 0xF) << 8) | ((b << 4) & 0xF000);
     if (depth == 1)
@@ -578,35 +599,42 @@ static inline u32 pack_texels(const u16 **src, u32 depth)
     return a;
 }
 
+/* Waits for a bit of the status, interrupts off. A console raises both at once: bit 28 (FIFO empty) is 1 while an upload
+ * waits for its data. The PS1 emulator of the PSP keeps it at 0 there: a bit that does not come is no longer awaited. */
+static void gpu_wait(u32 bit)
+{
+    static u32 given_up;
+    u32 k = 0x40000;
+
+    while (!((GPU_STAT | given_up) & bit))
+        if (--k == 0)
+            given_up |= bit;
+}
+
 static void send_row(u32 dx, u32 dy, s32 n, const u16 *src, s32 halved, u32 depth)
 {
-    u32 sr = irq_off();
+    u32 w, sr = irq_off(), k = 0x200000;
+
     while (DMA2_CHCR & 0x01000000u)
-        ;
-    while (!(GPU_STAT & 0x04000000u))
-        ;
+        if (--k == 0)
+            DMA2_CHCR = 0;              /* a transfer that never ends is given up */
+    gpu_wait(0x04000000u);
     GPU_DATA = 0xA0000000u;
     GPU_DATA = (dy << 16) | dx;
     GPU_DATA = 0x10000u | (u32)n;
-    if (halved) {
-        do {
-            u32 lo, hi;
-            while (!(GPU_STAT & 0x10000000u))
-                ;
-            lo = pack_texels(&src, depth);
-            hi = pack_texels(&src, depth);
-            GPU_DATA = (hi << 16) | lo;
-            n -= 2;
-        } while (n > 0);
-    } else {
-        do {
-            while (!(GPU_STAT & 0x10000000u))
-                ;
-            GPU_DATA = src[0] | ((u32)src[1] << 16);
+    do {
+        if (!(GPU_STAT & 0x10000000u))
+            gpu_wait(0x10000000u);
+        w = src[0] | ((u32)src[1] << 16);
+        if (halved) {
+            w = pack_texels(src, depth);
             src += 2;
-            n -= 2;
-        } while (n > 0);
-    }
+            w |= pack_texels(src, depth) << 16;
+        }
+        GPU_DATA = w;
+        src += 2;
+        n -= 2;
+    } while (n > 0);
     irq_restore(sr);
 }
 
@@ -625,6 +653,8 @@ void port_vram_upload_half4(u32 dx, u32 dy, s32 w, s32 h, const u16 *src)
         send_row(dx, dy + (u32)(y >> 1), nw, src + y * w, 1, 0);
 }
 
+u8 vram_raw;                                /* the uploads are laid out for the PS1 (flat_floor.c) */
+
 int dws(RECT *r, u32 *data)
 {
     u32 x0 = (u16)r->x, y = (u16)r->y, w = (u16)r->w, h = (u16)r->h, yend, depth;
@@ -632,7 +662,7 @@ int dws(RECT *r, u32 *data)
 
     if (port_vram_combat() && y < 512)
         return func_80189950(r, data);
-    if (movie_on)
+    if (movie_on | vram_raw)
         return func_80189950(r, data);
     if (h == 1 && (w == 16 || w == 256))
         vram_depth = (w == 256);
@@ -676,20 +706,7 @@ void port_addprim(void *ot, void *prim)
     AddPrim(ot, prim);
 }
 
-void port_ground_rec(u32 *rec, u32 *copy)
-{
-    u32 ft4[10] = {0};
-    ft4[1] = 0x2C000000u;
-    ft4[3] = rec[1];
-    ft4[5] = rec[0];
-    ft4[7] = rec[2] & 0xFFFFu;
-    ft4[9] = rec[2] >> 16;
-    port_srcx(ft4, (u32 *)((u8 *)ft4 + 1), 0);
-    rec[0] = copy[0] = ft4[5];
-    rec[1] = copy[1] = ft4[3];
-    rec[2] = copy[2] = (ft4[7] & 0xFFFFu) | (ft4[9] << 16);
-}
-
+#ifndef PORT_NO_STAGE
 void port_stage_packet(int old_idx, int new_idx)
 {
     u32 *p = stage_packets + old_idx;
@@ -698,3 +715,4 @@ void port_stage_packet(int old_idx, int new_idx)
     p = (u32 *)((u8 *)p + 0xFA00);
     port_srcx(p, (u32 *)((u8 *)p + 1), words);
 }
+#endif

@@ -1901,6 +1901,7 @@ void fighter_draw(Player *p)
     s32 m;
 
 #ifdef PORT_PS1
+    port_frame_gpu_wait();              /* packets of the fighters: two sets */
     if (port_partner_lost != 0)
         partner_restore();
     if (port_shadow_due[ot_active_buffer] != 0)

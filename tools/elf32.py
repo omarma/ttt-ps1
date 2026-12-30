@@ -64,9 +64,10 @@ class Elf:
     def section(self, name):
         return next((s for s in self.sections if s.name == name), None)
 
-    def undefined(self):
-        """Names that the object uses and does not define."""
-        return {r.symbol.name for s in self.sections for r in s.relocations if r.symbol.section == 0}
+    def undefined(self, left_out=".not_linked"):
+        """Names that the object uses and does not define, outside the sections that are left out."""
+        return {r.symbol.name for s in self.sections if not s.name.startswith(left_out)
+                for r in s.relocations if r.symbol.section == 0}
 
 
 def _string(table, offset):

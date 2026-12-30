@@ -1,19 +1,20 @@
 """The disc image, disc.bin (2,352 bytes per sector, one data track), from the files of the work folder.
 
-    SYSTEM.CNF   starts cdrom:\\TTT.EXE;1
-    TTT.EXE      the program, without its variables
-    OVL.BIN      its overlays: code of the screens outside the fights
+    SYSTEM.CNF   starts cdrom:\\SLUS_019.99;1
+    SLUS_019.99  the program, without its variables (see PROGRAM)
+    OVL.BIN      its overlays: the code that is not always in memory, of each screen and of each mode
     then the data files, placed so that the drive's head moves as little as possible, among them:
     RANGE.BIN    copies of the pieces of files that each screen, fighter and stage reads, in the order they are read:
                  one pack for each (installer/data/disc_layout.txt)
     MUSIC.XA and MOVIE.XA, whose sectors are already made
+    then empty sectors (AFTER)
 
 RANGE.BIN, read by src/port/cdrom.c: sector 0 = "RNG2", number of packs, then the first sector of each one (u16, 0 = none).
 A pack: one sector of table (u32 number of pieces; for each one u32 file << 28 | place; for each one u16 length in words)
 then the copies, end to end.
 
 The system area (sectors 0 to 15) stays empty: nothing of Sony's is on the disc. A console with a modchip or an emulator that
-skips that check starts it."""
+skips that check starts it. Its sectors are of the same kinds as on a disc from a shop, see SYSTEM_AREA."""
 import json
 import os
 import struct
@@ -22,10 +23,13 @@ from concurrent.futures import ThreadPoolExecutor
 from . import native
 from .paths import DATA, work
 
+# Name of the program on the disc. The console takes any name, but Beetle PSX refuses to read a disc that has neither Sony's
+# licence text nor a program named like a serial number, at the root. This one is American, for a 60 Hz game; no game has it.
+PROGRAM = "SLUS_019.99"
 # file of the work folder -> its name on the disc, in the order of the disc; the same names are in src/port/cdrom.c
 FILES = [
     ("SYSTEM.CNF", "SYSTEM.CNF"),
-    ("PROGRAM.EXE", "TTT.EXE"),
+    ("PROGRAM.EXE", PROGRAM),
     ("OVL.BIN", "OVL.BIN"),
     ("ttt-video.bin", "VIDEO.BIN"),
     ("ttt-models.bin", "MODELS.BIN"),
@@ -42,17 +46,23 @@ FILES = [
     ("ttt-music.xa", "MUSIC.XA"),
     ("ttt-movie.xa", "MOVIE.XA"),
 ]
-SYSTEM_CNF = b"BOOT = cdrom:\\TTT.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFFF0\r\n"
+SYSTEM_CNF = f"BOOT = cdrom:\\{PROGRAM};1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFFF0\r\n".encode()
 # numbers of the files in src/port/cdrom.c
 NUMBERS = {"OVL.BIN": 0, "ttt-models.bin": 2, "ttt-moveset.bin": 3, "ttt-moves.bin": 4, "ttt-animc.bin": 5,
            "ttt-anims.bin": 6, "maincpu.bin": 7, "ttt-banked.bin": 8, "ttt-floors.bin": 11}
 MOST_PIECES = 200           # CD_RANGES in src/port/cdrom.c
 # numbers of the packs, CD_PACK_* in src/port/port.h; the first ones are those of the overlays
-PACK_START, PACK_END, PACK_STAGES, PACK_FIGHTERS, PACKS = 8, 9, 10, 25, 25 + 124
-STAGES, FLOOR_SIZE, STAGE_SIZE = 15, 0x6000, 0x11800
+PACK_START, PACK_END, PACK_STAGES, PACK_FIGHTERS, PACK_FINE, PACKS = 8, 9, 10, 25, 149, 149 + 15
+STAGES, FLOOR_SIZE, STAGE_SIZE, FINE_STAGE_SIZE = 15, 0x6000, 0x11800, 0x31800
 DATE = 2026, 12, 26         # the same on every disc made
 SECTOR, RAW, FIRST = 2048, 2352, 23         # first sector after the system ones
+# Sectors 0 to 11, where a disc from a shop has Sony's text and logo, are data sectors (form 1) full of zeros; the four after
+# them are empty ones (form 2). Mednafen, and so BizHawk, only takes a disc for a PS1 one if it can read 4 to 11 as data.
+SYSTEM_AREA = 12
 AT_ONCE = 4096              # sectors
+# Empty sectors after the last file. The PS1 emulator of the PSP cannot read the last sector of an image, and one for the PS2
+# seems to refuse the last 150: that was the end of the movies.
+AFTER = 150
 
 
 def packs():
@@ -75,6 +85,9 @@ def packs():
             if rest[0] in names:                    # the code of the screen first
                 _, start, size = overlays[names[rest[0]]]
                 pieces.append(("OVL.BIN", start, start + (size + 3 & ~3)))
+        elif word == "code":                        # a piece of the modes: src/port/rules.c
+            _, start, size = overlays[names[rest[0]]]
+            pieces.append(("OVL.BIN", start, start + (size + 3 & ~3)))
         elif word == "model":                       # the same choice as src/port/models_ps1.c
             archive, i = int(rest[0], 16), int(rest[1])
             if archive == 0x1B:
@@ -91,6 +104,8 @@ def packs():
         stage = STAGES * FLOOR_SIZE + k * STAGE_SIZE
         out[PACK_STAGES + k] = [("ttt-floors.bin", stage, stage + STAGE_SIZE),
                                 ("ttt-floors.bin", k * FLOOR_SIZE, (k + 1) * FLOOR_SIZE)]
+        fine = STAGES * (FLOOR_SIZE + 2 * STAGE_SIZE) + k * FINE_STAGE_SIZE     # 1 ON 1: the finer print
+        out[PACK_FINE + k] = [("ttt-floors.bin", fine, fine + FINE_STAGE_SIZE), out[PACK_STAGES + k][1]]
     return out
 
 
@@ -170,17 +185,20 @@ def main():
             data = f.read(AT_ONCE * content)
         return native.call("cd_sectors", data + bytes(-len(data) % content), first, content, mark)
 
-    system = system_sectors(files, place)
+    total = place + AFTER
+    system = system_sectors(files, total)
     with open(work("disc.bin"), "wb") as f, ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-        f.write(native.call("cd_sectors", b"", 0, 0, 16))
+        f.write(native.call("cd_sectors", bytes(SYSTEM_AREA * SECTOR), 0, SECTOR, 0x08))
+        f.write(native.call("cd_sectors", b"", SYSTEM_AREA, 0, 16 - SYSTEM_AREA))
         f.write(native.call("cd_sectors", system[0], 16, SECTOR, 0x09))
         for i, data in enumerate(system[1:], 17):
             f.write(native.call("cd_sectors", data, i, SECTOR, 0x89))
         for k in range(0, len(jobs), 8):            # a few at a time: the whole image does not have to fit in memory
             for sectors in pool.map(make, jobs[k:k + 8]):
                 f.write(sectors)
-        assert f.tell() == place * RAW
-    print(f"disc: {place} sectors, {place * RAW / 1e6:.0f} MB")
+        f.write(native.call("cd_sectors", b"", place, 0, AFTER))
+        assert f.tell() == total * RAW
+    print(f"disc: {total} sectors, {total * RAW / 1e6:.0f} MB")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 /* Way back, which the cabinet does not have:
- * - in a fight, Start stops the game, as in Tekken 3 on PS1; then Start goes on, Select goes to the title screen;
+ * - in a fight, Start stops the game, as in Tekken 3 on PS1; then Start goes on, Select goes to the menu
+ *   of the modes (modes.c);
  * - on the character select, Select takes the last pick back (select_picks_back, 8016AEFC.c), Start then Select goes
- *   to the title screen.
+ *   to the menu of the modes.
  *
  * Everywhere else, and for a side without a player, Select stays the coin (fake_h8.c). */
 #include "common.h"
@@ -55,7 +56,8 @@ void port_game_leave(void)
     }
     name_entry_clear();
     D_80243574 = 0;
-    scene_set_via_logo(3);
+    /* Free play: the menu of the modes (modes.c). With coins, the title: that menu is behind a credit. */
+    scene_set_via_logo(D_80243834[0] != 0 ? 14 : 3);
 }
 
 static void pause_set(s32 who)

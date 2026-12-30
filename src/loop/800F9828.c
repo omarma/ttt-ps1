@@ -53,6 +53,13 @@ s32 side_start_fighter_index_get(s32 a);
 void side_name_blink_reset_pair(void);
 void slot_timer_clear(void);
 
+/* The last opponent, without a partner, has more life; not in 1 ON 1, where everybody is alone. */
+#ifdef PORT_PS1
+#define UNKNOWN_STRONG (!port_one)
+#else
+#define UNKNOWN_STRONG 1
+#endif
+
 /* Loads the four fighters of a match (textures, models, moves, effects), then resets the round counters */
 void match_load(s32 arg0, s32 arg1)
 {
@@ -74,10 +81,12 @@ void match_load(s32 arg0, s32 arg1)
 
     side_name_blink_reset_pair();
 #ifdef PORT_PS1
+    port_rules_load();
     sound_release();
     moves_ps1_match_reset();
     anims_ps1_match_reset();
     (void)mokujin_styles_draw();
+    unknown_styles(0);
 #endif
     draw_lock_set(1);
     D_80243C10 = 0;
@@ -104,7 +113,6 @@ loop:
 #ifdef PORT_PS1
     mokujin_pick_moveset(p);
     moves_ps1_preload_table(p->table);
-    anims_curves_match_table(i, 0, p->table);
     cd_pack(CD_PACK_FIGHTERS + p->charno);
 #endif
     *(s32 *)((i << 2) + (s32)D_802435A8) = fighter_tex_load(i, p->charno, 0, 0x17);
@@ -114,12 +122,17 @@ loop:
     if (p->unk_11FC != 0)
         fighter_scroll_tiles_vram_add(p);
     effects_bind_load_entry(i, 0, p);
+#ifdef PORT_PS1
+    if (port_one) {             /* a copy of the first: the same tables, nothing else to load */
+        moves_ps1_preload_table(p->table);
+        goto placed;
+    }
+#endif
     fighter_character_set(p, s4[1], s4[5]);
     check_special_character_pick(p);
 #ifdef PORT_PS1
     mokujin_pick_moveset(p);
     moves_ps1_preload_table(p->table);
-    anims_curves_match_table(i, 1, p->table);
     cd_pack(CD_PACK_FIGHTERS + p->charno);
 #endif
     do {
@@ -136,6 +149,7 @@ loop:
     fighter_character_set(p, t[0], t[4]);
     mokujin_pick_moveset(p);
     fighter_tex_layout_set(i, s2[10], 0);
+placed:
 #endif
     t = (s32 *)((s2[8] * 4 + k) + (s32)base);
     fighter_character_set(p, t[0], t[4]);
@@ -182,19 +196,23 @@ loop:
     shadow_matrix_init(stage_id);
     c = (s32 *)char_select;
     text_wins_set();
+#ifdef PORT_PS1
+    port_lives_set(c);
+#else
     init_percent_table();
 
     c[20] = percent_of_base(c[0]);
     c[22] = percent_of_base(c[2]);
     c[21] = percent_of_base(c[1]);
     ((volatile s32 *)c)[23] = percent_of_base(c[3]);
+#endif
     v2 = *(volatile s32 *)char_select;
-    if (v2 == 0x21 && c[1] == v2) {
+    if (UNKNOWN_STRONG && v2 == 0x21 && c[1] == v2) {
         c[21] = 1;
         c[20] = c[20] << 1;
     }
     d = (s32 *)char_select;
-    if (d[2] == 0x21 && d[3] == d[2]) {
+    if (UNKNOWN_STRONG && d[2] == 0x21 && d[3] == d[2]) {
         d[23] = 1;
         d[22] = d[22] << 1;
     }
@@ -283,13 +301,13 @@ int mokujin_round_load(void)
     sound_release();
     cd_rings_hold(animc_spill_end);     /* no read-ahead over the animations of the match */
     moves_ps1_match_reset();
+    unknown_styles(1);
     for (k = 0; k < 4; k++) {
         Player *p = &players[k >> 1];
 
         fighter_character_set(p, ((s32 *)char_select)[k], ((s32 *)char_select)[4 + k]);
         mokujin_pick_moveset(p);
         moves_ps1_preload_table(p->table);
-        anims_curves_match_table(k >> 1, k & 1, p->table);
     }
     moves_ps1_match_build();
     if (!anims_ps1_round_change()) {
@@ -422,6 +440,9 @@ skip:
     cam_pair_step(D_802435B0[0], a, b);
     camera_keys_reset(a, b);
     camera_follow_init(0, a, b);
+#ifdef PORT_PS1
+    if (port_rules.ai)          /* its code is not in memory otherwise */
+#endif
     ai_init_players_relay_maybe();
     life_bar_trail_init();
     head_aim_init();
@@ -493,16 +514,17 @@ s16 round_phase_get(void);
 /* Vibration for the player who takes the hit: a tap when he guards, else as strong as the damage, long on a K.O. */
 static void port_rumble_hit(Player *p)
 {
-    s32 d = p->hit_damage_abs;
+    s32 d = p->hit_damage_abs, pad;
 
     if ((&human_players_maybe)[p->slot] == 0 || D_802FE218[0] == 1)     /* the attract demo counts as player 1 */
         return;
+    pad = port_side_pad(p->slot);
     if (d > 0 && p->ko != 0)
-        pad_rumble(p->slot, 0, 255, 36);
+        pad_rumble(pad, 0, 255, 36);
     else if (d > 0)
-        pad_rumble(p->slot, 0, d < 40 ? 128 + d * 3 : 255, d < 40 ? 8 + d / 4 : 18);  /* the motor starts from 0x60 */
+        pad_rumble(pad, 0, d < 40 ? 128 + d * 3 : 255, d < 40 ? 8 + d / 4 : 18);  /* the motor starts from 0x60 */
     else if (p->hit_guarded != 0)
-        pad_rumble(p->slot, 4, 0, 0);
+        pad_rumble(pad, 4, 0, 0);
 }
 #endif
 
@@ -542,7 +564,7 @@ s16 match_frame(void)
     if (*(volatile s32 *)&fight_freeze_maybe == 0 && pause_request_maybe == 0) {
         tag_partner_regen();
 #ifdef PORT_PS1
-        port_partner_step();
+        rules_code.frame();
 #endif
         replay_request_run();
         replay_playing = replay_state_step();
@@ -747,17 +769,21 @@ void fighter_pair_start_set(Player *a, Player *b)
             s32 *tA;
             s32 *tB;
             s32 e20, e21, e22, e23;
+#ifdef PORT_PS1
+            port_lives_set(c);
+#else
             init_percent_table();
             c[20] = percent_of_base(*(s32 *)char_select);
             c[22] = percent_of_base(c[2]);
             c[21] = percent_of_base(c[1]);
             ((volatile s32 *)c)[23] = percent_of_base(c[3]);
+#endif
             v = *(volatile s32 *)char_select;
-            if (v == 0x21 && c[1] == v) {
+            if (UNKNOWN_STRONG && v == 0x21 && c[1] == v) {
                 c[20] = c[20] * 1.5;
                 c[21] = 1;
             }
-            if (c[2] == 0x21 && c[3] == c[2]) {
+            if (UNKNOWN_STRONG && c[2] == 0x21 && c[3] == c[2]) {
                 c[22] = c[22] * 1.5;
                 c[23] = 1;
             }

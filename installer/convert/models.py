@@ -1,8 +1,8 @@
 """Lighter copies of the 3D models of the characters (ttt-models.bin).
 
 The PS1 draws a character with fewer polygons and less memory than the arcade: the four fingers of a hand become one
-block (model_hands), the face loses a quarter of its shaded polygons (model_faces), and a hand keeps two poses, open and
-closed. The skeleton does not change: count, scale, place and parent of the parts are copied bit for bit, and so are the
+block (model_hands), the face loses a quarter of its shaded polygons (model_faces), triangles are joined two by two into
+quads (model_quads), and a hand keeps two poses, open and closed. The skeleton does not change: count, scale, place and parent of the parts are copied bit for bit, and so are the
 vertices joined to another part.
 
 A model of the arcade ("3DMK", little-endian):
@@ -17,7 +17,8 @@ A model of the arcade ("3DMK", little-endian):
                joints with other parts, applied to the first own vertices: six lists, described in model_faces
     normals    the same, for the colours: slots * 4 then slots * 2, slot 0 reserved, and two lists of deposits
     polygons   four lists (FT3, FT4, GT3, GT4: flat or shaded, triangle or quad), u32 n then 2 or 3 words each: slots of
-               the corners and of the colours, two-sided flag, depth bias
+               the corners and of the colours, two-sided flag, depth bias; bit 23 of the second word of a quad, only
+               here: it folds (model_quads)
     textures   u32 size, u32 (page and palette)[]; u16 size, u16 (u | v << 8)[]; for each list u8 n, then n times the
                index of the texture and those of the coordinates
 A quad stores its corners in Z order: its outline is 0, 1, 3, 2.
@@ -31,7 +32,7 @@ import struct
 from concurrent.futures import ProcessPoolExecutor
 from typing import NamedTuple
 
-from . import guests, model_faces, model_hands
+from . import guests, model_faces, model_hands, model_quads
 from .paths import work
 from .symbols import address
 
@@ -58,6 +59,7 @@ class Face(NamedTuple):
     texture: int
     two_sided: int
     bias: int
+    folds: int = 0
 
 
 def exe_offset(va):
@@ -164,9 +166,9 @@ def read_faces(buf, p, textures):
                 w2 = struct.unpack_from("<I", buf, p)[0]
                 p += 4
                 colours += [w2 & 0x1FC, w2 >> 7 & 0x1FC, w2 >> 16]
-            bias = flags >> 1
+            bias, folds = flags >> 1, w1 >> 23 & 1 if quad else 0
             faces.append(Face(kind, corners, colours, [uv[k] for k in buf[q + 1:q + 1 + len(corners)]],
-                              texture[buf[q]], flags & 1, bias - 128 if bias >= 64 else bias))
+                              texture[buf[q]], flags & 1, bias - 128 if bias >= 64 else bias, folds))
             q += 1 + len(corners)
     return faces
 
@@ -186,7 +188,7 @@ def write_faces(faces):
             w0, w1, more = v[0] << 2 | v[1] << 9 | v[2] << 16, c[0], b""
             if len(v) == 4:
                 w0 |= v[3] << 25
-                w1 |= flags
+                w1 |= flags | f.folds << 23
             else:
                 w0 |= flags
             if kind == "GT3":
@@ -359,8 +361,8 @@ def shared_reads(parts, skipped):
 
 # --- The file -----------------------------------------------------------------------------------------------------
 
-def lighten(data):
-    """(lighter model, whether its face was simplified). One pose a hand if two do not fit."""
+def lighten(data, pairs):
+    """(lighter model, whether its face was simplified). One pose a hand if two do not fit. pairs: see model_quads."""
     for count in (2, 1):
         parts = read_model(data)
         for p in parts:
@@ -377,7 +379,10 @@ def lighten(data):
     assert len(result) <= MAX_MODEL, "model too large"
     after = check_model(data, result, picture is not None)
     assert picture is None or model_faces.same_picture(picture, model_faces.picture(after)), "face badly written"
-    return result, picture is not None
+    model_quads.join(after, pairs)
+    joined = write_model(data[:0x10], after)
+    check_model(result, joined, False)
+    return joined, picture is not None
 
 
 def rewrite(data):
@@ -395,9 +400,10 @@ def main():
     archives = [archive_entries(exe, bank, index) for index in ARCHIVES]
     # some entries are empty: they keep their number
     originals = [bank[start & ~3:(start & ~3) + size] if size >= 16 else b"" for a in archives for start, size in a]
-    workers = min(WORKERS, os.cpu_count() or 1)
+    pairs, workers = model_quads.read_pairs(), min(WORKERS, os.cpu_count() or 1)
+    jobs = [(data, pairs.get(k, {})) for k, data in enumerate(originals) if data]
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-        done = iter(list(pool.map(lighten, [data for data in originals if data])))
+        done = iter(list(pool.map(lighten, *zip(*jobs))))
     lighter = [next(done) if data else (b"", False) for data in originals]
     guest_models = [rewrite(data) for _, data in sorted(guests.load()["models"].items())]
     models = [data for data, _ in lighter] + guest_models

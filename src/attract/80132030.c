@@ -1359,6 +1359,9 @@ void rank_list_draw(s32 mode);
 void rank_entry_draw_full(s32 i, s32 idx, u8 *ent, s32 a3, s32 y, s32 a5);
 void rank_wins_entry_draw(s32 i, u8 *ent, s32 a2, s32 y, s32 a4);
 void ranking_stage_draw(void);
+#ifdef PORT_PS1
+void ranks_scenery_load(void);      /* src/port/flat_floor.c */
+#endif
 
 /* Ranking screen state machine (mode choice, fade in, scrolling the list, name entry for a new record, fade out) and
    its drawing. */
@@ -1542,6 +1545,9 @@ s32 ranking_screen_update(void)
                 break;
             }
         }
+#ifdef PORT_PS1
+        ranks_scenery_load();
+#endif
         draw_lock_set(0);
         D_80243580[0] = 3;
         break;

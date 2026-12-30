@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = json.loads((ROOT / "tools/runtime.json").read_text(encoding="utf-8"))
-NAME, VERSION = "TTT-PS1", "1.0.0"
+NAME, VERSION = "TTT-PS1", "1.1.0"
 LAUNCHER = "TTT-PS1 Setup.exe"
 START = {"Windows": ["Setup.cmd"], "Linux": ["Setup.sh"], "macOS": ["Setup.sh", "Setup.command"]}
 DOCUMENTS = ["README.md", "SACRIFICES.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses"]

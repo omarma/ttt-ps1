@@ -616,9 +616,6 @@ void effects_callback_call(void) {
 s32 camera_matrix_build(u8 *, u8 *);
 
 void effects_frame_render(s32 arg0, s32 arg1) {
-#ifdef PORT_PS1
-    port_frame_gpu_wait();
-#endif
     camera_matrix_build(stage_camera, world_matrix);
     ((s32 (*)(s32, s32)) D_80243758)(arg0, arg1);
 }

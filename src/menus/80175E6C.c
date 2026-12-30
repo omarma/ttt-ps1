@@ -11,6 +11,7 @@ s32 DrawSync(s32);
 s32 draw_lock_set(s32);
 s32 tim_load_from_archive(s32, s32, s32, s32, s32, s32, s32, s32, s32);
 
+#ifndef PORT_PS1    /* src/port/modes.c */
 void logo_title_images_load(void)
 {
     draw_lock_set(1);
@@ -58,6 +59,7 @@ void logo_title_images_load(void)
     tim_load_from_archive(0x24, 0x15, 0x41, 0x1C0, 0x200, 0, 0, 4, 0);
     draw_lock_set(0);
 }
+#endif
 
 s32 DrawSync(s32);
 s32 draw_lock_set(s32);
@@ -87,6 +89,7 @@ void champion_images_load(void)
 
 s32 AddPrim(s32, s32);
 
+#ifndef PORT_PS1    /* src/port/modes.c */
 /* Queues the copyright screen sprites (descriptor 8, then 0-3, plus 4-7 in full-height mode) */
 void draw_copyright_sprites(void)
 {
@@ -261,6 +264,7 @@ void draw_copyright_sprites(void)
         AddPrim(ui_ot, (s32)p);
     }
 }
+#endif
 
 s32 AddPrim(s32, s32);
 

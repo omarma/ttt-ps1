@@ -4,6 +4,7 @@
  * during LoadImage, selected bands are copied at full resolution into free VRAM regions for the
  * active scene, and their E1 / sprite / CLUT commands are redirected to those copies. */
 #include "port.h"
+#include "port_ps1.h"
 
 #define NO_HALF     0x0800      /* skip the halved copy (first record of the page) */
 #define CLUT_ONLY   0x1000      /* CLUT only (E1 not redirected) */
@@ -20,8 +21,9 @@ u8 menu_act[64];
 
 #define OFF_T 24
 #define OFF_V (OFF_T + 2 * (6 * 3 + 1))
-#define OFF_S (OFF_V + 2 * (4 * 3 + 1))
-#define OFF_R (OFF_S + 2 * (14 * 3 + 1))
+#define OFF_VS (OFF_V + 2 * (4 * 3 + 1))
+#define OFF_S (OFF_VS + 2 * 5 * 3)
+#define OFF_R (OFF_S + 2 * (15 * 3 + 1))
 #define OFF_C (OFF_R + 2 * (26 * 3 + 1))
 #define OFF_N (OFF_C + 2 * (4 * 3 + 1))
 #define OFF_F (OFF_N + 2 * (2 * 3 + 1))
@@ -32,7 +34,7 @@ struct menu_data {
 };
 
 static struct menu_data menu_data = {
-    {0, OFF_T, OFF_T, OFF_T, 0, OFF_S, OFF_V, OFF_R, OFF_C, 0, OFF_N, OFF_F},
+    {0, OFF_T, OFF_T, OFF_T, 0, OFF_S, OFF_V, OFF_R, OFF_C, OFF_VS, OFF_N, OFF_F},
     {
 #include "menus_lists.h"
     },
@@ -51,6 +53,8 @@ u32 menu_pick(u32 page)
         scene = 11;
     else if (scene == 8 && sub >= 4)
         scene = 10;
+    else if (scene == 5 && port_vs)
+        scene = 9;
     if (scene < 12 && (list = menu_data.cls[scene]) != 0) {
         const u16 *r;
         for (r = REC_AT(list); r[0] != 0xFFFF; r += 3) {

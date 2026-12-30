@@ -125,6 +125,25 @@ def find_texts(target, game, covered, ranges):
     return copies
 
 
+def fill_gaps(target, game, copies):
+    """Copies, to make after the others, of the words that differ inside a copy and are elsewhere in the arcade program."""
+    draft = bytearray(target)
+    for to, source, length in copies:
+        draft[to:to + length] = game[source:source + length]
+    more, i = [], 0
+    while i < len(target):
+        end = i
+        while end < len(target) and draft[end:end + 4] != target[end:end + 4]:
+            end += 4
+        while end - i >= 8:
+            size = next((n for n in range(end - i, 4, -4) if game.find(target[i:i + n]) >= 0), 0)
+            if size:
+                more.append((i, game.find(target[i:i + size]), size))
+            i += size or 4
+        i = end + 4
+    return more
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("build", type=Path)
@@ -140,6 +159,7 @@ def main():
         covered[to:to + length] = b"\1" * length
     ranges = arcade_ranges(a.build, len(executable))
     copies += find_texts(target, game, covered, ranges)
+    copies += fill_gaps(target, game, copies)
 
     draft = bytearray(target)
     for to, source, length in copies:

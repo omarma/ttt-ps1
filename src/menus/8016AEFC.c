@@ -470,7 +470,7 @@ void vs_teams_randomize(s32 side)
             if (m == 3) {
                 a = 0x22;
             } else {
-                a = tab.c[m + ch * 3];
+                a = tab.c[m + port_char_idx(ch) * 3];
             }
             if (a == 0x22) {
                 for (k = 0; k < 4; k++) {
@@ -662,6 +662,9 @@ void vs_teams_randomize(s32 side)
         D_803A61D0[0x25] = 0;
         D_803A61D0[0x26] = 0;
     }
+#ifdef PORT_PS1
+    D_803A61D0[0x25] = 0;   /* Unknown's introduction is always in her first costume: she fights in it too */
+#endif
 }
 
 s32 rand(void);
@@ -1071,6 +1074,7 @@ void SetPolyFT4_maybe(void *);
 s32 AddPrim(s32, s32);
 void SetSemiTrans_maybe(s32, s32);
 
+#ifndef PORT_PS1                        /* port/life_bars.c */
 /* Queue two POLY_FT4 from the texture table D_803A5388 (frame of side/slot, then the chosen character's portrait) */
 void life_bar_portrait_draw(s32 side, s32 slot, s32 x, s32 y)
 {
@@ -1164,6 +1168,7 @@ void life_bar_portrait_draw(s32 side, s32 slot, s32 x, s32 y)
     q->y3 = (y + t->h) >> D_802434F2;
     AddPrim(ui_ot, (s32)q);
 }
+#endif
 
 s32 AddPrim(s32, s32);
 
@@ -1276,6 +1281,10 @@ void draw_round_win_marks(void)
                 y = 0x4F;
                 dx = 0x12;
             }
+#ifdef PORT_PS1
+            if (port_one)               /* as high as the only bar */
+                y -= 8;
+#endif
             if (pl->round_wins == 0) {
                 *(s32 *)(off + (u32)D_80243C28) = 0;
             } else if (*(s32 *)(off + (u32)D_80243C28) < pl->round_wins) {
@@ -1441,6 +1450,7 @@ typedef struct {
     (p)->x3 = (r);                              \
     (p)->y3 = (bot);
 
+#ifndef PORT_PS1                        /* port/life_bars.c */
 /* Life bar of one fighter (side, slot): blink when low, damage trail easing down, then seven POLY_FT4 (frame, trail,
    life, recoverable part, two end caps) */
 void draw_life_bar(s32 side, s32 slot, s32 y, s32 mode)
@@ -1515,21 +1525,26 @@ void draw_life_bar(s32 side, s32 slot, s32 y, s32 mode)
     t = &((TexRec_8016DD38 *)&D_803A5388[2])[flash];
     top = (0x31 - y) >> D_802434F2;
     bot = top + (0x1B >> D_802434F2);
+#ifdef PORT_PS1
+#define BAR_OUT (port_one ? 6 : y)      /* 1 ON 1: the only bar of a side is lower than the first one, not nearer the edge */
+#else
+#define BAR_OUT y
+#endif
     if (side == 0) {
-        right = 0xD9 - y;
+        right = 0xD9 - BAR_OUT;
         left = right - w;
-        cap0 = 0x10 - y;
+        cap0 = 0x10 - BAR_OUT;
         cap1 = cap0 + 0xC9;
         if (mode == 40) {
             life_bar_portrait_draw(0, slot, cap0, 0x4F - y);
         }
     } else {
-        left = y + 0x125;
+        left = BAR_OUT + 0x125;
         right = left + w;
-        cap0 = y + 0x11F;
-        cap1 = y + 0x1E8;
+        cap0 = BAR_OUT + 0x11F;
+        cap1 = BAR_OUT + 0x1E8;
         if (mode == 40) {
-            life_bar_portrait_draw(side, slot, y + 0x18A, 0x4F - y);
+            life_bar_portrait_draw(side, slot, BAR_OUT + 0x18A, 0x4F - y);
         }
     }
     POLY_XY(p, left, right, top, bot);
@@ -1668,6 +1683,7 @@ void draw_life_bar(s32 side, s32 slot, s32 y, s32 mode)
     AddPrim(ui_ot, (s32)p);
 #endif
 }
+#endif
 
 #undef AT_8016DD38
 #undef CS_8016DD38
@@ -2327,6 +2343,13 @@ s32 select_side_update(s32 *ctl, s32 side)
                     }
                 }
                 select_slot_move_reset(side + SEL_8016FA84->human[side] * 2);
+#ifdef PORT_PS1
+                if (port_one) {         /* one choice a side: the second place is a copy */
+                    SEL_8016FA84->chr[side][1] = SEL_8016FA84->chr[side][0];
+                    SEL_8016FA84->alt[side][1] = SEL_8016FA84->alt[side][0];
+                    SEL_8016FA84->human[side] = 1;
+                }
+#endif
                 if (++SEL_8016FA84->human[side] == 2) {
                     st[0] = 3;
                     break;
@@ -2355,9 +2378,17 @@ s32 select_side_update(s32 *ctl, s32 side)
         break;
     }
     select_fighter_setup_step(side, 0, 0);
+#ifdef PORT_PS1
+    if (port_one)                       /* one fighter: neither the second one nor "1ST" and "2ND" */
+        goto drawn;
+#endif
     if (((u8 *)D_80243C8A)[side] != 0) {
         select_fighter_setup_step(side + 2, 0, 0);
+#ifdef PORT_PS1
+    } else if (st[6] == 0 && SEL_8016FA84->human[side] != 2 && D_802434BE == 0 && !port_vs) {
+#else
     } else if (st[6] == 0 && SEL_8016FA84->human[side] != 2 && D_802434BE == 0) {
+#endif
         if (side == 0) {
             text_glyph_draw(D_80243264, 0x32, 0x15E, 0, 0);
             draw_text_scaled(D_80243268, 0x54, 0x172, 0, 0, 0x14);
@@ -2367,6 +2398,9 @@ s32 select_side_update(s32 *ctl, s32 side)
         }
     }
     draw_side_select_texts(side);
+#ifdef PORT_PS1
+drawn:
+#endif
     h8_slot_byte9_set(side, ((u8 *)char_record_lookup(st[4], st[5]))[7]);
     do {
         if (ctl[2] != 0) {
@@ -2514,6 +2548,10 @@ void select_char_strip_draw(s32 player, s32 side, s32 chara, s32 costume)
         }
     }
 #ifdef PORT_PS1
+    if (port_vs) {                      /* over the pictures of the team */
+        x = player == 0 ? 98 - side * 44 : 312 + side * 44;
+        y = VERSUS_NAMES - side * 18;
+    }
     if (PORT_IS_GUEST(chara)) {
         row = PORT_GUEST_SPRITES + 2 + chara - PORT_CHAR_DRB;
         v = D_803A5388[row].v;
@@ -2561,6 +2599,12 @@ void select_char_strip_draw(s32 player, s32 side, s32 chara, s32 costume)
         p->r0 = 0x83;
         p->g0 = 0x83;
         p->b0 = 0x83;
+#ifdef PORT_PS1
+        if (port_vs && ((s32 *)char_select)[0x78 / 4 + player] <= side) {
+            p->g0 = 0x60;               /* gold until it is chosen */
+            p->b0 = 0x18;
+        }
+#endif
         {
             u8 *tb = D_803A5388;
             d = (SprDesc_80170360 *)(row * 0x14 + (s32)tb);
@@ -2619,6 +2663,12 @@ loop:
         break;
     case 1:
         n = *(s32 *)(base + i * 4 + 0x78);
+#ifdef PORT_PS1
+        if (port_one) {                 /* one name, without "1ST" */
+            select_char_strip_draw(i, 0, n > 0 ? pick[0] : cur[-1], n > 0 ? pick[4] : cur[0]);
+            break;
+        }
+#endif
         if (n >= 2) {
             select_char_strip_draw(i, 1, pick[1], pick[5]);
             select_char_strip_draw(i, 0, pick[0], pick[4]);
@@ -2629,7 +2679,11 @@ loop:
             select_char_strip_draw(i, 0, pick[0], pick[4]);
         } else {
             select_char_strip_draw(i, 0, cur[-1], cur[0]);
+#ifdef PORT_PS1
+            if (D_802434BE == 0 && !port_vs) {
+#else
             if (D_802434BE == 0) {
+#endif
                 if (i == 0) {
                     text_glyph_draw(D_8024326C_arr, 0x32, 0x15E, 0, 0);
                     draw_text_scaled(D_80243270, 0x4F, 0x172, 0, 0, 0x14);
@@ -2799,8 +2853,8 @@ void select_portrait_grid_draw(u8 *cursor)
             }
             id = slot->id;
 #ifdef PORT_PS1
-            /* the frame of the grid, drawn again each time, covers the cell of Gon */
-            if (i >= GUEST_CELLS || i == D_80243C80 || i == D_80243C84 || i == D_80243C82 || i == D_80243C86 || D_80243C88[0] < 2) {
+            /* the frame of the grid, drawn again each time, covers the ends of the last row */
+            if (i >= 34 || i == D_80243C80 || i == D_80243C84 || i == D_80243C82 || i == D_80243C86 || D_80243C88[0] < 2) {
 #else
             if (i == D_80243C80 || i == D_80243C84 || i == D_80243C82 || i == D_80243C86 || D_80243C88[0] < 2) {
 #endif
@@ -3140,7 +3194,11 @@ static s32 select_picks_back(Menu_8017137C *menu)
             port_since_start[side] = 0;
             return 1;
         }
+        if (port_vs && versus_back(side))
+            continue;
         n = p->human[side] - 1;
+        if (port_one && n > 0)
+            n = 0;                      /* both places at once */
         if (n < 0 || (&sel_chosen)[side] != 0 || (st[0] != 1 && st[0] != 3))
             continue;                   /* a team kept from the previous match stays */
         st[4] = select_find_cell(st, p->chr[side][n]);
@@ -3208,6 +3266,10 @@ s32 char_select_screen_run(void)
         return 0;
     case 2:
         /* init: 36 selectable slots, VRAM loads of the portraits (two layouts by D_802434F2), cursors */
+#ifdef PORT_PS1
+        if (port_vs)
+            versus_open();
+#endif
         D_80243C68 = 1;
         D_80243C6C = 1;
         D_80243574 = 1;
@@ -3221,6 +3283,12 @@ s32 char_select_screen_run(void)
         {
         Slot_8017137C *s = X_slots_8017137C;
         s32 k;
+#ifdef PORT_PS1
+        s32 down = 18 - ((s16 *)s)[5] + (port_vs ? VERSUS_DOWN : 0);
+
+        for (k = 0; k < 0x24; k++)
+            ((s16 *)(s + k))[5] += down;
+#endif
         for (k = 0; k < 0x24; k++) {
             id = D_80029C08[k];
             s->flag = 1;
@@ -3233,34 +3301,39 @@ s32 char_select_screen_run(void)
         }
         }
         {
+#ifdef PORT_PS1
+        /* The last row, to the width of the others: the two hidden cells of the arcade (Mokujin, Unknown) are shown at
+         * its ends, and the guests beyond. */
+        s32 k;
+
+        for (k = port_guests_present() ? 0 : 2; k < 4; k++) {
+            static const u8 ends[4][5] = {  /* cell; next one up, left and right; half of its place */
+                {GUEST_CELLS, 18, GUEST_CELLS + 1, 34, 23}, {GUEST_CELLS + 1, 27, 35, GUEST_CELLS, 212},
+                {34, 19, 35, 28, 44}, {35, 26, 33, 34, 191},
+            };
+            const u8 *e = ends[k];
+            SelCell_8016FA84 *grid = D_8019FAE4_8016FA84, *c = &grid[e[0]];
+
+            c->id = e[0];
+            c->next[0] = e[1];
+            c->next[1] = 36;
+            c->next[2] = e[2];
+            c->next[3] = e[3];
+            c->pad = 1;
+            c->chr = k < 2 ? PORT_CHAR_DRB + k : k == 2 ? 0xF : 0x21;
+            ((s16 *)c)[4] = e[4] * 2;
+            ((s16 *)c)[5] = 180 + (port_vs ? VERSUS_DOWN : 0);
+            grid[e[1]].next[1] = e[0];
+        }
+        if (port_guests_present()) {
+            D_8019FAE4_8016FA84[34].next[2] = GUEST_CELLS;
+            D_8019FAE4_8016FA84[35].next[3] = GUEST_CELLS + 1;
+        }
+#else
         Slot_8017137C *slot = (Slot_8017137C *)D_8019FAE4;
         slot[34].flag = 0;
         slot[35].flag = 0;
-#ifdef PORT_PS1
-        slot[35].id = 0x21;                 /* Unknown: her cell is in the ring of the arcade, right of the last one */
-#else
         slot[35].id = 0x22;
-#endif
-#ifdef PORT_PS1
-        if (port_guests_present()) {        /* both ends of the last row, on the way to the hidden cells */
-            s32 k;
-
-            for (k = 0; k < 2; k++) {
-                SelCell_8016FA84 *c = &D_8019FAE4_8016FA84[GUEST_CELLS + k];
-
-                c->id = GUEST_CELLS + k;
-                c->next[0] = k ? 26 : 19;
-                c->next[1] = 36;
-                c->next[2] = k ? 33 : 34;
-                c->next[3] = k ? 35 : 28;
-                c->chr = PORT_CHAR_DRB + k;
-                c->pad = 1;
-                ((s16 *)c)[4] = k ? 382 : 88;
-                ((s16 *)c)[5] = 180;
-            }
-            D_8019FAE4_8016FA84[19].next[1] = D_8019FAE4_8016FA84[34].next[3] = D_8019FAE4_8016FA84[28].next[2] = GUEST_CELLS;
-            D_8019FAE4_8016FA84[26].next[1] = D_8019FAE4_8016FA84[35].next[2] = D_8019FAE4_8016FA84[33].next[3] = GUEST_CELLS + 1;
-        }
 #endif
         }
         menu->frame = 0;
@@ -3269,6 +3342,9 @@ s32 char_select_screen_run(void)
         tim_load_archive_all(2, 1);
         ui_images_load();
         text_glyph_table_init();
+#ifdef PORT_PS1
+        if (!port_vs)                       /* the moving background: VS BATTLE has the logo in its place */
+#endif
         for (i = 0, j = 0; i < 0x10; i++) {
             x = i << 6;
             tim_load_from_archive(0x22, j + 2, j + 7, x, 0x200, 0, 0, 2, 0);
@@ -3279,6 +3355,9 @@ s32 char_select_screen_run(void)
             tim_load_from_archive(0x22, j + 0x5D, j + 0x62, x, 0x200, 0x20, 0xE4, 2, 0);
             j += 2;
         }
+#ifdef PORT_PS1
+        if (!port_vs)
+#endif
         for (i = 0, j = 0x20; i < 6; i++) {
             x = i << 6;
             tim_load_from_archive(0x22, j + 2, j + 7, x, 0x300, 0, 0, 2, 0);
@@ -3300,6 +3379,9 @@ s32 char_select_screen_run(void)
         tim_load_from_archive(0x22, 1, 6, 0x3C0, 0x300, 0, 0, 1, 1);
         tim_load_from_archive(0x22, 0xAF, 2, 0x300, 0x300, 0, 0, 9, 0);
         tim_load_from_archive(0x22, 0xB0, 3, 0x300, 0x300, 0x20, 0, 9, 0);
+#ifdef PORT_PS1
+        select_faces_load();                /* port/versus.c */
+#else
         if (D_802434F2 == 0) {
             tim_load_from_archive(0x22, 0x8B, 0xCF, 0x200, 0x300, 0, 0, 0xA, 1);
             tim_load_from_archive(0x22, 0x8C, 0xC6, 0x200, 0x300, 0, 0x40, 0xB, 1);
@@ -3375,6 +3457,7 @@ s32 char_select_screen_run(void)
             tim_load_from_archive(0x22, 0xAE, 0xC1, 0x380, 0x300, 0x20, 0xC0, 0x2C, 1);
             tim_load_from_archive(0x24, 0xAC, 0x51, 0x3C0, 0x300, 0, 0xC0, 0x2D, 1);
         }
+#endif
 #ifdef PORT_PS1
         if (port_guests_present()) {
             for (i = 0; i < 2; i++) {
@@ -3410,24 +3493,44 @@ s32 char_select_screen_run(void)
         D_80243C86 = 0;
         D_80243C82 = 0;
         D_80243C8A[0] = 1;
+#ifdef PORT_PS1
+        if (port_vs)
+            versus_ground(1);
+        else {
+#endif
         draw_sprite(0, D_rect_8017137C.y, 0x89);
         draw_sprite_mirrored_2(0xFF, D_rect_8017137C.y, 0x89);
         draw_sprite(0x1C, 0x10, 0);
         draw_sprite(0x180, 0x10, 1);
         draw_flat_quad_tpage(D_rect_8017137C.x, D_rect_8017137C.y, D_rect_8017137C.w, D_rect_8017137C.h, 0xFF, 2);
+#ifdef PORT_PS1
+        }
+#endif
         D_80243580[0] = 3;
         break;
     case 3:
         D_80243574 = 0;
+#ifdef PORT_PS1
+        if (port_vs)
+            versus_ground(1);
+        else {
+#endif
         draw_sprite(0, D_rect_8017137C.y, 0x89);
         draw_sprite_mirrored_2(0xFF, D_rect_8017137C.y, 0x89);
         draw_sprite(0x1C, 0x10, 0);
         draw_sprite(0x180, 0x10, 1);
         draw_flat_quad_tpage(D_rect_8017137C.x, D_rect_8017137C.y, D_rect_8017137C.w, D_rect_8017137C.h, 0xFF, 2);
+#ifdef PORT_PS1
+        }
+#endif
         D_80243580[0] = 4;
         break;
     case 4:
+#ifdef PORT_PS1
+        if (menu->timer > 0 && !port_vs) {
+#else
         if (menu->timer > 0) {
+#endif
             menu->timer--;
         }
 #ifdef PORT_PS1
@@ -3440,6 +3543,11 @@ s32 char_select_screen_run(void)
         select_side_update((s32 *)menu, 0);
         select_side_update((s32 *)menu, 1);
         pl = (u8 *)char_select;
+#ifdef PORT_PS1
+        if (port_vs && !versus_step()) {        /* the handicaps, the stage */
+            break;
+        }
+#endif
         if (((CharSelect *)pl)->rounds[0] == 2 && ((CharSelect *)pl)->rounds[1] == ((CharSelect *)pl)->rounds[0]) {
             D_80243C68 = 1;
             D_80243C6C = 1;
@@ -3447,11 +3555,6 @@ s32 char_select_screen_run(void)
                 if (D_80243C60[0] < 5) {
                     D_80243574 = 1;
                 }
-#ifdef PORT_PS1
-                if (D_80243C60[0] <= CD_AHEAD_FRAMES) {
-                    cd_pack_ahead(CD_PACK_MENUS, D_80243C60[0] == CD_AHEAD_FRAMES);
-                }
-#endif
                 D_80243C60[0]--;
             } else {
                 D_80243580[0] = 5;
@@ -3482,6 +3585,11 @@ s32 char_select_screen_run(void)
         if (n < 6 && (menu->timer + 1) % 30 == 0) {
             D_80243C58 = 8;
         }
+#ifdef PORT_PS1
+        if (port_vs) {
+            versus_draw();
+        } else
+#endif
         if (D_80243C58 == 0) {
             draw_two_digit_number(0xE1, D_rect_8017137C.y + 0xFE, n);
         } else {
@@ -3490,6 +3598,11 @@ s32 char_select_screen_run(void)
         select_side_strips_draw((u8 *)menu);
         menu_draw_pulsing_cursors((u8 *)menu);
         select_portrait_grid_draw((u8 *)menu);
+#ifdef PORT_PS1
+        if (port_vs)
+            versus_ground(0);
+        else {
+#endif
         draw_sprite(0, D_rect_8017137C.y + 0xD7, 0x8A);
         draw_sprite_mirrored_2(0xFF, D_rect_8017137C.y + 0xD7, 0x8A);
         if (++*(s32 *)D_80243284 >= 0x2C) {
@@ -3640,11 +3753,20 @@ s32 char_select_screen_run(void)
         p5->x3 = 0x1DC;
         p5->y3 = bot >> D_802434F2;
         AddPrim(ui_ot, (s32)p5);
+#ifdef PORT_PS1
+        }
+#endif
 
         next = prim_drawarea_link(((u32 **)ot_current)[1] + 10, (u32 *)D_80243550, (DrawRect_8017137C *)(py - 1));
         r = D_rect_8017137C;
         r.y += 0xD7;
         r.h -= 0xE1;
+#ifdef PORT_PS1
+        if (port_vs) {                          /* the grid is lower: drawn once, as the arcade's */
+            r.y += VERSUS_DOWN;
+            r.h -= VERSUS_DOWN;
+        }
+#endif
         D_80243550 = (s32)prim_drawarea_link(((u32 **)ot_current)[1] + 0x3E1, next, &r);
     }
     h8_slots_send_select();
@@ -4236,6 +4358,28 @@ void draw_menu_window(s32, s32, s32, s32, s32, s32);
    pieces for a side when its two words of char_select are both 0x21 */
 void draw_slide_pieces(s32 t)
 {
+#ifdef PORT_PS1
+    /* 1 ON 1: one portrait a side, halfway up; Unknown keeps her picture for two */
+    if (port_one) {
+        s32 side, x;
+
+        for (side = 0; side < 2; side++) {
+            x = side ? 0x288 - t * 30 : t * 30 - 0x120;
+            if (((s32 *)char_select)[side * 2] == 0x21) {
+                draw_menu_window(x, 0xD8 - t * 3, 2 + side, side, 0, 0);
+                if (side)
+                    x = 0x236 - t * 30;
+                draw_menu_window(x, t * 3 + 0x14, 5, side, 1, 1);
+                draw_menu_window(x, t * 3 + 0x113, 6, side, 2, 1);
+                draw_menu_window(x, t * 3 + 0x14, side, side, 1, 0);
+                draw_menu_window(x, t * 3 + 0x113, 4, side, 2, 0);
+            } else {
+                draw_menu_window(side ? x - 8 : x + 8, 0xD8 - 60 - t * 3, side, side, 0, 0);
+            }
+        }
+        return;
+    }
+#endif
     draw_menu_window(t * 30 - 0x120, 0xD8 - t * 3, 2, 0, 0, 0);
     if (*(s32 *)char_select == 0x21 && ((s32 *)char_select)[1] == *(s32 *)char_select) {
         draw_menu_window(t * 30 - 0x120, t * 3 + 0x14, 5, 0, 1, 1);
@@ -4633,6 +4777,9 @@ s32 vs_screen_step(u8 *arg0)
 #ifdef PORT_PS1
         for (i = 0; i < 4; i++) {
             s32 x = i < 2 ? 0x280 : 0x200 + (i << 7), y = i ? 0x300 : 0x200;
+
+            if (port_one && i >= 2)
+                break;
 
             if (chara[i] >= GUEST_FACE) {
                 u8 *buf = port_scratch_lo();

@@ -1,17 +1,18 @@
 """Moves of the fights: writes ttt-moveset.bin, read by src/port/moves_set.c, which keeps only the part a match needs.
 
 The tables of the arcade game after moves_init() with those of the guests, laid flat, where equal lists are merged; then
-the moves that each move table can reach (anims_build.py) and all those that may follow them: the computer reads the
-record of a move before it tests its conditions. The repeated parts of the guests' cancels are shared
+the moves that each move table can reach with each partner (anims_build.py) and all those that may follow them: the
+computer reads the record of a move before it tests its conditions. The repeated parts of the guests' cancels are shared
 (table_sharing.py): an entry 0x800D whose number is above the 782 entries of cancels_shared calls a group stored at the
 end of the table of cancels.
 
 File (little endian, sections aligned on 2,048 bytes):
-  header     "MSE3", tables, numbers of moves, cancels, hits, properties, u16 lists, reactions, then places: index, own,
+  header     "MSE4", tables, numbers of moves, cancels, hits, properties, u16 lists, reactions, then places: index, own,
              inflicted, moves, cancels, hits, properties, u16 lists, reactions, poses; then for each kind of list: size
              of an entry u8, place of the field in the move u8, end mark u16; then places: voices, loading
   index      physical move u16 of each of the 5,792 logical moves, for each table
-  own        one bit per logical move, for each table; inflicted: the same for each pair (table, table of the opponent)
+  own        one bit per logical move, for each table with any partner; inflicted: the same for each pair (table, table
+             of the opponent)
   voices     a block of 1,024 bytes per guest: 5 offsets u16 (cries when knocked out, when waiting, when hit, table of
              the sound sequences, events), then these lists as the game reads them (char_voice_table)
   loading    all that is read when a match loads, compressed, in one go (see loading_section()); the flat sections only
@@ -107,7 +108,8 @@ def read(bank):
 
 
 def move_sets(graph, index, moves, chains):
-    """Sets of logical moves that a match keeps: (own[t], inflicted[t][table of the opponent]). `graph` is a Moves."""
+    """Sets of logical moves that a match keeps: (own[t][table of the partner], inflicted[t][table of the opponent]).
+    `graph` is a Moves."""
     def group(i):
         out = set()
         while True:
@@ -148,7 +150,7 @@ def move_sets(graph, index, moves, chains):
         return kept.union(*(neighbours[t][k] for k in kept))
 
     own, inflicted = reachable_moves(graph)
-    return [extend(t, s) for t, s in enumerate(own)], [[extend(t, s) for s in row] for t, row in enumerate(inflicted)]
+    return tuple([[extend(t, s) for s in row] for t, row in enumerate(sets)] for sets in (own, inflicted))
 
 
 def _voice_block(sounds, count):
@@ -177,13 +179,13 @@ def loading_section(index, own, inflicted, arrays):
     """Section read by moves_ps1_match_build(): places u32 of the blocks of the tables (one more than there are tables),
     then of the chunks (one more too), from the start of the section; then the LZ4 blocks, aligned on 4 bytes.
 
-    Block of a table: index as u16 differences, own moves, moves inflicted by each opponent (bits).
+    Block of a table: index as u16 differences, moves inflicted by each opponent, own moves with each partner (bits).
     Chunks of the arrays (moves, cancels, hits, properties, u16 lists, reactions): as many entries as stream() handles
     at once, and the next one."""
     blocks = []
     for t in range(TABLES):
         differences = ((a - b) & 0xFFFF for a, b in zip(index[t], (0, *index[t])))
-        blocks.append(struct.pack(f"<{LOGICAL}H", *differences) + own[t] + b"".join(inflicted[t]))
+        blocks.append(struct.pack(f"<{LOGICAL}H", *differences) + b"".join(inflicted[t] + own[t]))
     for data, size in arrays:
         count, step = len(data) // size, CHUNK_SIZE // (32 * size) * 32
         data += bytes(size)
@@ -205,7 +207,8 @@ def main():
     def bits(kept):
         return sum(1 << k for k in kept).to_bytes((LOGICAL + 31) // 32 * 4, "little")
 
-    own, inflicted = [bits(s) for s in own], [[bits(s) for s in row] for row in inflicted]
+    with_any = b"".join(bits(set().union(*row)) for row in own)
+    own, inflicted = ([[bits(s) for s in row] for row in sets] for sets in (own, inflicted))
     voices = guests.load()["voices"]
     arrays = [(moves, 52), *((lists[name], LISTS[name][0]) for name in LISTS), (b"".join(reactions), 56)]
     image = bytearray(SECTOR)
@@ -216,14 +219,14 @@ def main():
         return at
 
     places = [section(b"".join(struct.pack(f"<{LOGICAL}H", *row) for row in index)),
-              section(b"".join(own)),
+              section(with_any),
               section(b"".join(b"".join(row) for row in inflicted)),
               *(section(data) for data, _ in arrays),
               section(struct.pack(f"<{len(poses)}I", *poses)),
               section(b"".join(_voice_block(voices[k][0], voices[k][2]) for k in sorted(voices))),
               section(loading_section(index, own, inflicted, arrays))]
     counts = [len(data) // size for data, size in arrays]
-    struct.pack_into("<4s17I", image, 0, b"MSE3", TABLES, *counts, *places[:10])
+    struct.pack_into("<4s17I", image, 0, b"MSE4", TABLES, *counts, *places[:10])
     for i, (size, field, _, last) in enumerate(LISTS.values()):
         struct.pack_into("<2BH", image, 72 + i * 4, size, field, last)
     struct.pack_into("<2I", image, 88, *places[10:])

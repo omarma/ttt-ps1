@@ -1425,6 +1425,17 @@ void sound_slot_stop(s32 a0, s32 a1);
 
 #define T_801625DC (*(s32 *)D_80243B30)
 
+#ifdef PORT_CREDITS_TEXT
+/* End credits without the replays of the knock-outs nor the last pose of the team: the banner, the seven pages of
+ * text on black, the copyright and "GAME OVER". Everything is read before the banner: the drive has nothing else to
+ * do than the music, from the banner to the end. The lengths follow the music 0x21, played once: its last chord falls
+ * 86.7 s after its start, with "GAME OVER", then it dies away with the picture. */
+#define CREDITS_PAGES   7
+#define CREDITS_PAGE    650             /* VBlanks of a page: 10.9 s (arcade: 10.5 s with its replay) */
+#define CREDITS_LOGO    326             /* frames of the copyright: up to the chord */
+#define CD_VOLUME(k)    (*(volatile u16 *)(0x1F801DB0 + 2 * (k)))       /* sound of the drive: left, right */
+#endif
+
 /* Ending sequence state machine (D_80243580): champion banner, record entry pages, the winner pose with both
    fighters, then the fade out back to the title. */
 s32 champion_screen(void)
@@ -1456,8 +1467,13 @@ s32 champion_screen(void)
         DrawSync(0);
         champion_images_load();
         ui_sprite1_image_load_maybe();
-#ifdef PORT_PS1
+#if defined(PORT_PS1) && !defined(PORT_CREDITS_TEXT)
         credits_open();
+#endif
+#ifdef PORT_CREDITS_TEXT
+        D_80243580[0] = 4;              /* the place of a picture in VRAM is the one of the state (port/menus.c) */
+        tim_load_from_archive(0x24, 9, 0x28 + (D_802434F2 != 0), 0x380, 0, 0, 0, 2, 0);
+        D_80243580[0] = 0;
 #endif
         draw_lock_set(0);
         s = (s16)side;
@@ -1466,13 +1482,13 @@ s32 champion_screen(void)
             replay_slot_costume_get(s, 6) == 9 && replay_slot_costume_get(s, 7) == 9) {
             D_80243B64 = 1;
             sound_slot_release(0);
-#ifndef PORT_PS1   /* from the disc, it would be cut before each replay: no music at all */
+#if !defined(PORT_PS1) || defined(PORT_CREDITS_TEXT)    /* from the disc, it would be cut before each replay */
             sound_slot_play(0x1E, 0);
 #endif
         } else {
             D_80243B64 = 0;
             sound_slot_release(0);
-#ifndef PORT_PS1
+#if !defined(PORT_PS1) || defined(PORT_CREDITS_TEXT)
             sound_slot_play(0x21, 0);
 #endif
         }
@@ -1504,14 +1520,18 @@ s32 champion_screen(void)
                 }
                 D_80243B68--;
             }
-#ifdef PORT_PS1
+#if defined(PORT_PS1) && !defined(PORT_CREDITS_TEXT)
             /* The fighters and the moves of the first replay are read behind the banner rather than on the white screen
              * that follows; the effects, whose sheets take the place of its pictures in VRAM, come after it. */
             if (T_801625DC == 0x120 && replay_slot_load(0, (s32 *)D_80243B44) != 0)
                 replay_moves_load(0);
 #endif
         } else {
+#ifdef PORT_CREDITS_TEXT
+            y = 0xCA - (T_801625DC - 0x120) * 3;        /* to black rather than to white */
+#else
             y = (T_801625DC - 0x120) * 5 + 0xCA;
+#endif
             if (T_801625DC >= 0x161) {
                 D_80243580[0] = 4;
             }
@@ -1519,6 +1539,25 @@ s32 champion_screen(void)
         D_80243550 = (s32)fade_draw((u32 *)(ui_ot + 0x1C), (u32 *)D_80243550, y);
         draw_champion_banner();
         break;
+#ifdef PORT_CREDITS_TEXT
+    case 4:
+        D_80243B50 = 0;                                 /* page; when it began */
+        D_80243B40 = CREDITS_CLOCK;
+        D_80243580[0]++;
+    case 5:
+        y = CREDITS_CLOCK - D_80243B40;                 /* a full page takes two VBlanks to draw on a console */
+        draw_records_page(D_80243B50, y);
+        ui_flat_rect_draw(0, 0, 0x200, 0x1E0);          /* the black behind the text */
+        if (y >= CREDITS_PAGE) {
+            D_80243B40 += CREDITS_PAGE;
+            if (++D_80243B50 == CREDITS_PAGES) {
+                replay_off_set_maybe();
+                T_801625DC = 0;
+                D_80243580[0] = 54;
+            }
+        }
+        break;
+#else
     case 2:
     case 3:
     case 4:
@@ -1729,7 +1768,14 @@ s32 champion_screen(void)
             tim_load_from_archive(0x24, 9, 0x29, 0x380, 0, 0, 0, 2, 0);
         }
         draw_lock_set(0);
+#endif
     case 54:
+#ifdef PORT_CREDITS_TEXT
+        if (T_801625DC == CREDITS_LOGO - 1) {
+            T_801625DC = 0x140;
+            D_80243580[0]++;
+        }
+#else
         {
             s32 m0 = D_80243B38;
             s16 t = T_801625DC;
@@ -1748,6 +1794,7 @@ s32 champion_screen(void)
             D_80243580[0]++;
         }
         match_frame();
+#endif
         if (T_801625DC >= 0x1F) {
             u8 *p;
             u8 *tab;
@@ -1779,6 +1826,9 @@ s32 champion_screen(void)
             text_printf(D_80029360, 6, 0, 0x30, 0x190);
             text_printf(D_80029388, 6, 0, 0x30, 0x1A4);
         }
+#ifdef PORT_CREDITS_TEXT
+        ui_flat_rect_draw(0, 0, 0x200, 0x1E0);
+#endif
         T_801625DC++;
         break;
     case 55:
@@ -1789,9 +1839,11 @@ s32 champion_screen(void)
         D_802434B4 = 0;
         D_802434D2 = 0;
         D_802434D6 = 0;
+#ifndef PORT_CREDITS_TEXT         /* both tracks go on to the end */
         if (D_80243B64 == 1) {
             sound_slot_stop(0x1E, 0);
         }
+#endif
         D_80243580[0]++;
     case 56: {
         s32 f;
@@ -1803,6 +1855,10 @@ s32 champion_screen(void)
             f = 0x100;
         } else if (T_801625DC > 0) {
             f = T_801625DC * 2;
+#ifdef PORT_CREDITS_TEXT
+            /* the music goes with the picture; the next one sets its own volume (cd_music_step) */
+            CD_VOLUME(0) = CD_VOLUME(1) = CD_VOLUME(0) * (T_801625DC - 1) / T_801625DC;
+#endif
         } else {
             f = 0;
             sound_stop_all(1);

@@ -1386,6 +1386,9 @@ void game_start(s32 mode, s32 sides)
 
     sound_stop_all(0);
     st = (GameMode *)D_802FE218;
+#ifdef PORT_PS1
+    port_rules_set(mode != 1 ? port_mode_next : RULES_TEAM);
+#endif
     if (mode != 1) {
         sound_start_play();
     }

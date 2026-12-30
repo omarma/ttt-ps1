@@ -208,6 +208,12 @@ void fix_costume_clash(GameMode *m)
                     d[1] = tab[m->stage_index * 5 + 1];
                     j = 0;
                     d[5] = tab[m->stage_index * 5 + 3];
+#ifdef PORT_PS1
+                    if (port_one) {
+                        d[1] = d[0];
+                        d[5] = d[4];
+                    }
+#endif
                 }
                 o8 = (u8)other << 3;
             jloop:
@@ -238,6 +244,12 @@ void fix_costume_clash(GameMode *m)
         return;
     }
     m->unk_26 = D_8024358A[0];
+#ifdef PORT_PS1
+    if (port_vs && port_stage != PORT_STAGE_ANY) {
+        stage_id = port_stage;
+        return;
+    }
+#endif
     do {
         v = random_bag_draw(0, -1);
         stage_id = v;
@@ -294,6 +306,20 @@ void match_result_update(MatchBlock_8012A160 *m)
     s32 w;
     u32 n;
 
+#ifdef PORT_PS1
+    if (port_vs) {              /* the win is counted, then the selection again, without records nor continue */
+        n = m->x27 == 3 ? 2 : m->winner;
+        if (port_wins[n] < 99)
+            port_wins[n]++;
+        sel_chosen = 0;
+        D_80243562 = 0;
+        if (n < 2 && D_80243834[0] == 0)        /* with coins, the winner stays and the loser pays again */
+            (&human_players_maybe)[m->loser] = 0;
+        sound_stop_all(0);
+        D_80243580[0] = 0;
+        return;
+    }
+#endif
     mode = m->mode;
     switch (mode) {
     case 0:
@@ -583,6 +609,10 @@ s32 arcade_state_step(void)
         match_load(D_802434CC, D_802434CE);
         D_80243580[0] = 5;
     case 5:
+#ifdef PORT_PS1
+        if (g->mode != 1)       /* the loading has shown the VS screen for longer than that */
+            state_timer_maybe -= 0x5A;
+#endif
         player_press_start_flag(0);
         player_press_start_flag(1);
         if ((u32)(*(s32 *)vsync_stamp - state_timer_maybe) >= 0x5A || (p = D_802FE218, AS(u16, ((GameMode *)p)->start_flag[0]) == 1)
@@ -621,6 +651,9 @@ s32 arcade_state_step(void)
         if (round_no != 0 && tag_reload_fighters_step() == 0) {
             break;
         }
+#ifdef PORT_PS1
+        cd_music_start();       /* cut by the new style of Mokujin */
+#endif
         round_start();
         D_80243574 = 0;
         g->unk_0C = 0;
@@ -629,7 +662,11 @@ s32 arcade_state_step(void)
             break;
         }
         round_win_marks_blink_reset();
+#ifdef PORT_PS1
+        if (round_no == 1 && rules_code.entrance) {     /* 7: the entrance of the partners */
+#else
         if (round_no == 1) {
+#endif
             st = 7;
             goto set_state;
         }
@@ -642,7 +679,11 @@ s32 arcade_state_step(void)
                 goto state13;
             }
         }
+#ifdef PORT_PS1
+        if (rules_code.entrance() == 0) {
+#else
         if (round_start_step() == 0) {
+#endif
             break;
         }
     state8:
@@ -946,7 +987,20 @@ s32 start_press_check(void)
         var_s1 += 1;
     } while (var_s0 < 2);
     if (var_s2 != 0) {
+#ifdef PORT_PS1
+        port_mode_sides = var_s2;   /* the menu of the modes (src/port/modes.c) starts the game */
+        var_s2 = *(s16 *)D_8024356A;
+        scene_set_via_logo(14);
+        if (var_s2 != 4) {          /* as game_start does; a demonstration has the sounds of a fight: the menu does it */
+            D_80243522[0] = 0;
+            sound_stop_all(0);
+            sound_start_play();
+        }
+        if (var_s2 == 3)
+            *(s16 *)D_8024356A = 14;    /* the title is there, and stays */
+#else
         game_start(0, var_s2);
+#endif
         return 1;
     }
     if (*(s16 *)D_8024356A != 3) {
@@ -1125,6 +1179,22 @@ s32 percent_of_base(s32 n, s32 k)
     return k * D_802FE2E8[n] / 100;
 }
 
+#ifdef PORT_PS1
+/* The full lives of the four fighters of char_select; in VS BATTLE, with the handicap of each side. */
+void port_lives_set(s32 *c)
+{
+    s32 i, v;
+
+    init_percent_table();
+    for (i = 0; i < 4; i++) {
+        v = ((s32 (*)(s32))percent_of_base)(c[i]);
+        if (port_vs)
+            v = v * port_handicap[i >> 1] / 100;
+        c[20 + i] = v;
+    }
+}
+#endif
+
 s32 value_wrap_range(s32 arg0, s32 arg1, s32 arg2);
 s32 text_prefix_cmp(u8 *a0, u8 *a1);
 s32 char_record_get(s32 n);
@@ -1261,6 +1331,10 @@ void text_label_number_draw_maybe(s32 n, s32 x, s32 y, s32 a3);
 void draw_text_scaled(u16 *, s32, s32, s32, s32, s32);
 s32 text_width(u8 *, s32, s32);
 void draw_flat_rect_tpage(void *, void *, s32);
+#ifdef PORT_PS1
+void draw_flat_quad_tpage(s16 x, s16 y, s16 w, s16 h, s32 shade, s32 tp);
+extern s32 D_80243550;                  /* the next primitive */
+#endif
 
 typedef struct {
     u16 x0, y0;
@@ -1288,7 +1362,11 @@ void name_entry_update(void)
     s32 i;
     s32 width;
     CursorRect rect;
+#ifdef PORT_PS1
+    u8 *p;
+#else
     u8 col[8];
+#endif
     u8 ch[2];
 
     req = (NameEntryCtl *)D_802FE330;
@@ -1332,10 +1410,18 @@ void name_entry_update(void)
             rect.y = ((NameEntryPos *)D_80195D3C)[req->player].y1 + 0x1A;
             rect.w = 0x12;
             rect.h = 3;
+#ifdef PORT_PS1
+            /* The same rectangle by a function that stays in memory: this name is entered during the next match, and
+             * draw_flat_rect_tpage is in RANKS. */
+            p = (u8 *)D_80243550;
+            draw_flat_quad_tpage(rect.x, rect.y, rect.w, rect.h, 1, 0);
+            p[4] = 0x80;                /* r0 */
+#else
             col[0] = 0x80;
             col[1] = 1;
             col[2] = 1;
             draw_flat_rect_tpage(&rect, col, 0);
+#endif
         }
     }
 }
@@ -1355,6 +1441,10 @@ void name_entry_arm(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4)
 
     base = (NameEntryCtl *)D_802FE330;
     temp_s0 = base->entry;
+#ifdef PORT_PS1
+    if (!port_rules.records)
+        return;
+#endif
     if (ranking_wins_position_get(arg3) != 0) {
         temp_s0[5] = arg1;
         temp_s0[6] = arg2;

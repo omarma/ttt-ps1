@@ -335,6 +335,10 @@ s32 side_start_fighter_index_get(s32 arg0)
     temp_v1 = (s32 *)((arg0 << 3) + base);
     temp_a1 = temp_v1[0];
     var_a2 = 0;
+#ifdef PORT_PS1
+    if (port_one)
+        return 0;
+#endif
     if (temp_a1 == 0x21) {
         temp_v0 = temp_v1[1];
         if (temp_v0 == temp_a1) {
@@ -1561,6 +1565,7 @@ void effects_bind_entry_and_reset(s32 a, s32 b, s32 c);
 s32 fighter_pair_pose_find(Player *a, Player *b, u8 *tbl);
 void char_models_load(s32 arg0, s32 arg1, s32 arg2);
 void copy_selected_player_pose(void);
+void fighter_pair_bones_set(Player *arg0, Player *arg1);
 
 static inline void set_xz_801676D0(Player *q, s32 x0, s32 z0, s32 x1, s32 z1)
 {
@@ -1574,6 +1579,29 @@ typedef struct {
     u8 pad[0x3D0];
     s32 life;
 } Life_801676D0;
+
+#ifdef PORT_PS1
+/* 1 ON 1, in place of the next one: no partner to load, the winner alone, in the middle, with a pose of its own. */
+s32 round_end_alone_step(Player *a, Player *b, s32 mode)
+{
+    Player *p;
+
+    (void)mode;
+    if (a->round_result <= 0 && b->round_result <= 0)
+        return 1;
+    D_80243BC4 = 1;
+    for (p = players; p < players + 2; p++) {
+        p->unk_1234 = 0;
+        if (p->life == 0)
+            p->life = 10;
+        p->x = p->y = p->z = 0;
+        p->rot = p->rot2 = 0;
+        p->push_duration = p->push_velocity = 0;
+    }
+    fighter_pair_bones_set(players, players + 1);
+    return 1;
+}
+#endif
 
 /* One step of the end-of-round partner change (state D_80243BD0): reload the winning side partner, intro pose
    lookup, models, fighter placement; 1 once done */
@@ -1823,6 +1851,10 @@ s32 fighter_pair_special_test(Player *arg0, Player *arg1)
 {
     s32 var_a2;
 
+#ifdef PORT_PS1
+    if (port_one)               /* only the winner is shown */
+        return 1;
+#endif
     var_a2 = 0;
     if (arg0->character == 0x21) {
         var_a2 = arg1->character == 0x21;

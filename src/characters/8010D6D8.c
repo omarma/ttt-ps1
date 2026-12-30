@@ -31,6 +31,64 @@ typedef struct {
     PartRec r[24];
 } PartPlayer;
 
+#ifdef PORT_PS1
+void port_body_draw(Player *p, s32 lit, const void *light);
+
+/* Where some joints are on the screen, the matrix of their part being set. */
+void body_point(Player *p, s32 s0)
+{
+    u16 sp50;
+
+    switch (s0) {
+    case 0xB:
+#ifdef PORT_PS1
+        if (port_display_is_368()) {
+            port_gte_512_push();
+            p->unk_11DE =
+                vec_project_point(0, 0, 0, (u16 *)((u8 *)p + 0x11DC));
+            port_gte_512_pop();
+        } else
+#endif
+        p->unk_11DE =
+            vec_project_point(0, 0, 0, (u16 *)((u8 *)p + 0x11DC));
+        break;
+    case 2:
+#ifdef PORT_PS1
+        if (port_display_is_368()) {
+            port_gte_512_push();
+            vec_project_point(0, 0, 0, &sp50);
+            port_gte_512_pop();
+        } else
+#endif
+        vec_project_point(0, 0, 0, &sp50);
+        AS(u16, p->unk_11E0) = sp50;
+        break;
+    case 0xE:
+#ifdef PORT_PS1
+        if (port_display_is_368()) {
+            port_gte_512_push();
+            vec_project_point(0, 0, 0, &sp50);
+            port_gte_512_pop();
+        } else
+#endif
+        vec_project_point(0, 0, 0, &sp50);
+        AS(u16, p->unk_11E2) = sp50;
+        break;
+    case 0x11:
+#ifdef PORT_PS1
+        if (port_display_is_368()) {
+            port_gte_512_push();
+            vec_project_point(0, 0, 0, &sp50);
+            port_gte_512_pop();
+        } else
+#endif
+        vec_project_point(0, 0, 0, &sp50);
+        AS(u16, p->unk_11E4) = sp50;
+        break;
+    }
+}
+#endif
+
 void fighter_part_draw(Player *p)
 {
     MATRIX mm[2];
@@ -72,6 +130,9 @@ void fighter_part_draw(Player *p)
     i = 0;
     m = (s32 *)world_matrix;
 
+#ifdef PORT_PS1
+    port_body_draw(p, fp, (const void *)light_matrix_get());
+#else
     for (; i < 0x18; i++) {
         s0 = part_joint_index_maybe[i];
         s2 = fp;
@@ -79,9 +140,6 @@ void fighter_part_draw(Player *p)
             s1 = (u8 *)(s0 * 0x50 + (s32)p) + 0xA78;
             if ((p->unk_1268 & 0x10) && s0 == 0xA)
                 s2 = 0;
-#ifdef PORT_PS1
-            part_matrices_set(s2 != 0 ? (const void *)light_matrix_get() : 0, m, s1);
-#else
             if (s2 != 0) {
                 MulMatrix0(light_matrix_get(), s1, &mm[0]);
                 SetLightMatrix(&mm[0]);
@@ -93,7 +151,6 @@ void fighter_part_draw(Player *p)
             mm[1].t[2] += m[7];
             SetTransMatrix(&mm[1]);
             SetMulRotMatrix(s1);
-#endif
 
             t = ((PartPlayer *)p)->r[i].b;
             if (t != 0)
@@ -111,53 +168,25 @@ void fighter_part_draw(Player *p)
 
             switch (s0) {
             case 0xB:
-#ifdef PORT_PS1
-                if (port_display_is_368()) {
-                    port_gte_512_push();
-                    p->unk_11DE =
-                        vec_project_point(0, 0, 0, (u16 *)((u8 *)p + 0x11DC));
-                    port_gte_512_pop();
-                } else
-#endif
                 p->unk_11DE =
                     vec_project_point(0, 0, 0, (u16 *)((u8 *)p + 0x11DC));
                 break;
             case 2:
-#ifdef PORT_PS1
-                if (port_display_is_368()) {
-                    port_gte_512_push();
-                    vec_project_point(0, 0, 0, &sp50);
-                    port_gte_512_pop();
-                } else
-#endif
                 vec_project_point(0, 0, 0, &sp50);
                 AS(u16, p->unk_11E0) = sp50;
                 break;
             case 0xE:
-#ifdef PORT_PS1
-                if (port_display_is_368()) {
-                    port_gte_512_push();
-                    vec_project_point(0, 0, 0, &sp50);
-                    port_gte_512_pop();
-                } else
-#endif
                 vec_project_point(0, 0, 0, &sp50);
                 AS(u16, p->unk_11E2) = sp50;
                 break;
             case 0x11:
-#ifdef PORT_PS1
-                if (port_display_is_368()) {
-                    port_gte_512_push();
-                    vec_project_point(0, 0, 0, &sp50);
-                    port_gte_512_pop();
-                } else
-#endif
                 vec_project_point(0, 0, 0, &sp50);
                 AS(u16, p->unk_11E4) = sp50;
                 break;
             }
         }
     }
+#endif
 
     if (p->unk_1208 != NULL)
         stage_light_back_color_set(stage_id);
@@ -318,7 +347,7 @@ u32 fighter_shadow_fill(u32 **tab, u32 *p, u32 tag)
 INCLUDE_ASM(fighter_shadow_fill);
 #endif
 
-#ifndef PORT_PS1    /* replaced by src/port/char_render.c */
+#ifndef PORT_PS1    /* replaced by src/port/body_draw.c */
 #ifdef C_EQUIVALENT
 /* GTE rendering of a character model (the routine of the game that takes the most time). Called by
    fighter_part_draw for each part of the character (up to three models per part).
@@ -2099,7 +2128,11 @@ void players_blend_reset_all(void)
         fighter_blend_reset(p);
         i++;
         p++;
+#ifdef PORT_PS1
+    } while (i < 4);                    /* Unknown's wolf (player_5) has no memory here: the replay record follows */
+#else
     } while (i < 5);
+#endif
 }
 
 void fighter_blend_reset(Player *);

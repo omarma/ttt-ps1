@@ -224,12 +224,21 @@ typedef struct {
     s32 rounds;
 } Sel_801682B0;
 
+/* The cabinet calls its two seats LEFT PLAYER and RIGHT PLAYER, after their place at the controls. */
+#ifdef PORT_PS1
+#define SEAT_NAME(side, mate) ((s32)port_seat_name(side, mate))
+#else
+#define SEAT_NAME(side, mate) (((s32 *)D_8019FA9C)[mate])
+#endif
+
 /* Print the texts of a side on the select screen (labels at the positions of D_8019FAAC/FAB4/FABC, pick and side
    texts) */
 void draw_side_select_texts(s32 side)
 {
     char *pick_txt[2];
+#ifndef PORT_PS1
     char *side_txt[2];
+#endif
     s32 ch;
     s32 t;
     u8 *sel;
@@ -252,14 +261,27 @@ void draw_side_select_texts(s32 side)
         t = ((s32 *)D_80243BE0)[side] & 1;
     }
     ch = t;
+#ifdef PORT_PS1
+    if (!port_vs)                       /* its pictures of the teams show it */
+#endif
     text_printf(D_80029850, 1, ((s32 *)D_8019FAAC)[side], 0x190);
     if (*(s32 *)vsync_stamp & 0x30) {
-        draw_text_scaled(((s32 *)D_8019FA9C)[ch], ((s32 *)D_8019FAA4)[side], 0x1B8, 0, 0, 0x14);
+        draw_text_scaled(SEAT_NAME(side, ch), ((s32 *)D_8019FAA4)[side], 0x1B8, 0, 0, 0x14);
     }
+#ifdef PORT_PS1
+    if (!port_vs)
+#endif
     text_printf(D_80029860, 1, ((s32 *)D_8019FAB4)[side], 0x1A4, pick_txt[((Sel_801682B0 *)(char_select + side * 4))->rounds]);
     if (((s32 *)D_80243BE8)[side] == 3) {
         return;
     }
+#ifdef PORT_PS1
+    text_printf("%c%H%V%s", 5, X_tab_801682B0[side], port_vs ? 0x188 : 0x12C, port_seat_name(side, ch ^ 1));
+    if (*(s32 *)vsync_stamp & 0x40)
+        text_printf("%c%H%VPUSH %cSTART", 6, X_tab_801682B0[side], port_vs ? 0x19C : 0x140, rand() & 7);
+    else
+        text_printf(D_800298AC, 6, X_tab_801682B0[side] + 0x1E, port_vs ? 0x19C : 0x140);
+#else
     side_txt[0] = D_8024324C;
     side_txt[1] = D_80243254;
     if (ch == 0) {
@@ -272,6 +294,7 @@ void draw_side_select_texts(s32 side)
     } else {
         text_printf(D_800298AC, 6, X_tab_801682B0[side] + 0x1E, 0x140, side_txt[ch ^ 1]);
     }
+#endif
 }
 
 s32 draw_text_scaled(s32, s32, s32, s32, s32, s32);
@@ -282,7 +305,9 @@ void blink_side_name_tags(void)
     s32 *timer;
     s32 off;
     s32 side;
+#ifndef PORT_PS1
     s32 *names;
+#endif
     u8 *pick;
     s32 *pal;
     s32 *mode;
@@ -295,7 +320,9 @@ void blink_side_name_tags(void)
         side = 0;
         three = 3;
     } while (0);
+#ifndef PORT_PS1
     names = (s32 *)D_8019FA9C;
+#endif
     off = 0;
     pal = (s32 *)D_80243BE0;
     pick = char_select;
@@ -306,7 +333,7 @@ void blink_side_name_tags(void)
                 timer = (s32 *)((u8 *)&D_80243BF0 + off);
                 if (*timer > 0) {
                     if (*timer & 0x30) {
-                        draw_text_scaled(names[(FIELD(pick, s32, 0x20) + *pal) & 1], *(s32 *)(D_8019FAA4 + off), 0x6E, 0, 0, 0x14);
+                        draw_text_scaled(SEAT_NAME(side, (FIELD(pick, s32, 0x20) + *pal) & 1), *(s32 *)(D_8019FAA4 + off), 0x6E, 0, 0, 0x14);
                     }
                     *timer = *timer - 1;
                 }
@@ -834,6 +861,10 @@ static inline s32 special_pick_80169B6C(Player *p)
     u8 *cfg;
     s32 *pick;
 
+#ifdef PORT_PS1
+    if (port_one)       /* 1 ON 1: a fighter like the others, as on the PS2: she falls once her life is empty, whatever is left in red */
+        return 0;
+#endif
     special = 0;
     cfg = D_802FE218;
     if (*(s16 *)D_8024356A != 5 && cfg[0x22] == 1) {
@@ -962,6 +993,9 @@ void player5_special_char_load(s32 arg0);
    its select-screen model */
 void check_special_character_pick(Player *p)
 {
+#ifdef PORT_PS1
+    p->unk_3DD = special_pick_80169B6C(p);      /* the same test, and no wolf to load */
+#else
     u8 special;
     u8 *cfg;
     s32 *pick;
@@ -988,6 +1022,7 @@ void check_special_character_pick(Player *p)
             player5_special_char_load(p->slot);
         }
     }
+#endif
 }
 
 /* Walk the 76 five-byte rules of D_80029984 (char 1, mask 1, char 2, mask 2, op; 0x22 = any char) and add, subtract
@@ -1192,7 +1227,11 @@ loop:
             s32 cur = FIELD(sel, s32, 0x20);
             s32 other = FIELD(sel, s32, 0x28);
 
+#ifdef PORT_PS1
+            if (port_unknown_alone(side) && p->hit_level == 0) {
+#else
             if (pick[0] == 0x21 && pick[1] == pick[0] && p->hit_level == 0) {
+#endif
                 p->life += p->life_max / 6000;
                 if (p->unk_3D4 < p->life) {
                     p->life = p->unk_3D4;

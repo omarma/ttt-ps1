@@ -1,7 +1,8 @@
 # Pieces of files copied into RANGE.BIN (installer/convert/disc.py), end to end, in the order the game reads them: one pack
 # for each screen (overlay), one for the start of the program, one for the end of the loading of a match (END), one for each
-# fighter's model. A read that lies entirely inside a piece of the current pack is done in the copy (cd_place in
-# src/port/cdrom.c): the same bytes, without moving the head of the drive.
+# fighter's model. "code": a piece of the code of the modes, or the styles of Unknown (src/port/rules.c). A read that lies
+# entirely inside a piece of the current pack is done in the copy (cd_place in src/port/cdrom.c): the same bytes, without
+# moving the head of the drive.
 # file              start     end (excluded)
 pack START
 ttt-banked.bin      0x1964944 0x19663c8
@@ -63,6 +64,66 @@ ttt-banked.bin      0x10fd7d8 0x111a858
 ttt-banked.bin      0x10af228 0x10af408
 maincpu.bin         0x26a9a4 0x26ad44
 maincpu.bin         0x2ca84c 0x2d994c
+maincpu.bin         0x2ad7e0 0x2ad9e0
+maincpu.bin         0x2b1e6c 0x2b246c
+maincpu.bin         0x2b928c 0x2b988c
+maincpu.bin         0x2c06ac 0x2c0cac
+maincpu.bin         0x2c7acc 0x2c80cc
+pack RANKS
+maincpu.bin         0x21df9c 0x21ebc4
+maincpu.bin         0x21ec08 0x223af4
+ttt-banked.bin      0xd842f8 0xd84d18
+ttt-banked.bin      0xd83f98 0xd842f8
+maincpu.bin         0x2669f4 0x269934
+maincpu.bin         0x2d9f2c 0x2da42c
+maincpu.bin         0x252f14 0x255c54
+maincpu.bin         0x266504 0x2669f4
+maincpu.bin         0x25e7d4 0x266014
+ttt-banked.bin      0xd83358 0xd83f98
+maincpu.bin         0x266014 0x266504
+ttt-banked.bin      0x2c39978 0x2c3f93c
+maincpu.bin         0x26ad44 0x271034
+maincpu.bin         0x271b64 0x272694
+maincpu.bin         0x24feb4 0x24ffd4
+ttt-banked.bin      0x10358a0 0x10362c0
+ttt-banked.bin      0x102fd80 0x10307a0
+ttt-banked.bin      0x10311c0 0x1031be0
+ttt-banked.bin      0x102df20 0x102e940
+ttt-banked.bin      0x1039560 0x1039f80
+ttt-banked.bin      0x1033a40 0x1034460
+ttt-banked.bin      0x1029840 0x102a260
+maincpu.bin         0x2da42c 0x2dae4c
+ttt-banked.bin      0x10279e0 0x1028400
+ttt-banked.bin      0x102b6a0 0x102cae0
+ttt-banked.bin      0x102e940 0x102f360
+ttt-banked.bin      0x10265a0 0x1026fc0
+ttt-banked.bin      0x1028e20 0x1029840
+ttt-banked.bin      0x1034e80 0x10358a0
+ttt-banked.bin      0x1025160 0x1025b80
+ttt-banked.bin      0x102ac80 0x102b6a0
+ttt-banked.bin      0x1037700 0x1038120
+ttt-banked.bin      0x1024740 0x1025160
+ttt-banked.bin      0x102d500 0x102df20
+ttt-banked.bin      0x1034460 0x1034e80
+ttt-banked.bin      0x102a260 0x102ac80
+ttt-banked.bin      0x10362c0 0x1036ce0
+ttt-banked.bin      0x1032600 0x1033020
+ttt-banked.bin      0x1038b40 0x1039560
+ttt-banked.bin      0x10307a0 0x10311c0
+ttt-banked.bin      0x1023d20 0x1024740
+ttt-banked.bin      0x1028400 0x1028e20
+ttt-banked.bin      0x102f360 0x102fd80
+ttt-banked.bin      0x1026fc0 0x10279e0
+ttt-banked.bin      0x102cae0 0x102d500
+ttt-banked.bin      0x1025b80 0x10265a0
+ttt-banked.bin      0x1033020 0x1033a40
+maincpu.bin         0x2dae4c 0x2db86c
+ttt-banked.bin      0x3300000 0x3300a20
+ttt-banked.bin      0x331d800 0x331e220
+ttt-banked.bin      0x3301000 0x3301a20
+ttt-banked.bin      0x331d400 0x331de20
+ttt-banked.bin      0x10a4528 0x10aeea8
+maincpu.bin         0x269934 0x269d8c
 pack SELECT
 maincpu.bin         0x21df9c 0x21ebc4
 maincpu.bin         0x21ec08 0x223af4
@@ -248,17 +309,24 @@ ttt-banked.bin      0x1038120 0x1038b40
 ttt-banked.bin      0x1033020 0x1033a40
 ttt-banked.bin      0x1036ce0 0x1037700
 maincpu.bin         0x2dae4c 0x2db86c
+ttt-banked.bin      0x10fd7d8 0x111a858
+maincpu.bin         0x223dd4 0x224294
 ttt-banked.bin      0x3300000 0x3300a20
 ttt-banked.bin      0x331d800 0x331e220
 ttt-banked.bin      0x3301000 0x3301a20
 ttt-banked.bin      0x331d400 0x331de20
+pack FIGHT
 pack MENUS
-ttt-banked.bin      0xf4d3a8 0xf4e438
+ttt-banked.bin      0xf4d3a8 0xf58248
 ttt-banked.bin      0xdc1c48 0xddecc8
 ttt-banked.bin      0xddecc8 0xf4cd88
 ttt-banked.bin      0xf4cd88 0xf4d3a8
 pack MATCH
 ttt-animc.bin       0x0 0x5d3c
+code ONE
+code TEAM
+code AI
+code STYLES
 pack END
 ttt-banked.bin      0xaab44 0xb12d0
 ttt-banked.bin      0x86b74 0x89cb4

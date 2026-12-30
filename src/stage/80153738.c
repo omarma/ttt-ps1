@@ -16,6 +16,9 @@ typedef struct {
 
 void stage_draw(void)
 {
+#ifdef PORT_PS1
+    port_frame_gpu_wait();
+#endif
     ClearOTagR((u32 *)D_8033FF90 + ot_active_buffer * 16, 0x10);
     ClearOTagR((u32 *)D_80340010 + ot_active_buffer * 16, 0x10);
 #ifndef PORT_PS1

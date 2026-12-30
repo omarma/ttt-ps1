@@ -1,6 +1,6 @@
 /* What C cannot express, in assembler:
  * - access to the status register of COP0 ($12), to mask the interrupts;
- * - KEEP(x), a barrier without instruction, for the hot loops (char_render.c);
+ * - KEEP(x), a barrier without instruction, for the hot loops (body_draw.c);
  * - FlushCache of the BIOS and the entry of the overlay thunks (ovl.c);
  * - the entry point of the program.
  *

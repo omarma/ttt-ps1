@@ -117,7 +117,7 @@ static void credit_rec_inc(s32 n, s32 k)
 {
     u16 *q = (u16 *)D_802FE3D4 + n * 4 + k;
 
-    if ((u32)n < 34u && *q != 0xFFFF)
+    if ((u32)n < 34u && *q != 0xFFFF && port_rules.records)
         ++*q;
 }
 

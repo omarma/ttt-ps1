@@ -11,7 +11,7 @@ A stage with more than 7 tiles gets the least used ones at half height; beyond 1
 File: 15 blocks of BLOCK bytes (little-endian integers); stages.py appends the printed scenery after them.
     0x000 u8[225]    kind of each cell (15 a row)
     0x0E1 u8         columns; 0x0E2 rows; 0x0E3 lighting (0 haze, 2 light in the middle of the fighters)
-    0x0E4 s16        side of a cell; 0x0E6 u16 number of kinds; 0x0E8 u8[3] colour of the far ground
+    0x0E4 s16        side of a cell; 0x0E6 u16 number of kinds; 0x0E8 u8[3] mean colour
     0x0EB u8         1 if the palettes pulse: the order of the 64 frames is then at 0x30C
     0x0EC u8[256]    lighting by distance
     0x1EC u32[40][3] a kind of cell: {palette | uv0, page | uv1, uv3 | uv2}
@@ -27,6 +27,9 @@ from .symbols import address
 BLOCK = 0x6000              # 12 sectors
 STAGES = 15
 MAX_KINDS = 40
+# Side of a cell, in place of 1,000 to 1,500: as Tekken 3 on PS1, so that the tiles the console can draw reach the wall in
+# a wide view. The wall of stage 7 is farther.
+SIDE, SIDE_FAR = 1800, {7: 2200}
 FLOORS = 0x8001A240         # 8 bytes a stage; the second word points to the floor
 CELLS = 0x80195140          # 12 bytes a cell: corner of the tile, turn, page, palette
 ARCHIVES = 0x80022D98       # u32 a stage: archive with the tiles
@@ -182,15 +185,17 @@ def floor_block(exe, rom, n):
     # square of the distance to the middle, in steps of 2^20; stage 8 has half the light of the others.
     if lighting == 0:
         light = [max(0, min(0xFE, int(b * haze / 128) + 0x80)) for b in u8(address("ground_tab"), 1024)[::4]]
+        near = side * 0x1A36 >> 18          # the arcade gives the same light to all that is less than a cell away
+        light[:near] = [light[near]] * near
     else:
         light = [min(0xC0, 0x7A120000 // ((i << 20) + (1 << 19))) >> (n == 8) for i in range(256)]
-    far = [min(255, t * light[-1] * 8 // (128 * 4096 * len(used))) for t in total]
+    mean = [t * 8 // (4096 * len(used)) for t in total]
 
     b = bytearray(BLOCK)
     for k in used:
         b[k] = kinds[cells[k]]
     b[0xE1:0xE4] = bytes((columns, rows, lighting))
-    struct.pack_into("<hH4B", b, 0xE4, side, len(kinds), *far, 0)
+    struct.pack_into("<hH4B", b, 0xE4, SIDE_FAR.get(n, SIDE), len(kinds), *mean, 0)
     b[0xEC:0x1EC] = bytes(light)
     for cell, i in kinds.items():
         w0 = u32(CELLS + 12 * cell)

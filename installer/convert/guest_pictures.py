@@ -4,6 +4,7 @@
     thumbnail   TIM of archive 0x22 (one cell of the selection grid, 8 bits), from the selection portrait of Tekken 3
     portrait    TIM of archive 0x20 (152 x 256 dots, 8 bits), from the large portrait of Tekken 3
     cloud       palette (32 bytes) then 64 x 128 halfwords at 4 bits: the 27 frames of Gon's cloud, eight per line
+    pads        two palettes (1024 bytes) then 100 x 136 halfwords at 8 bits: the digital pad above the DualShock
 
 Resizing and choice of colours follow the integer arithmetic of the Pillow library (8-bit resampling with 22-bit
 coefficients, then median cut), rewritten here: same picture to the byte, without the library."""
@@ -237,6 +238,37 @@ def cloud(disc):
     frames = np.zeros((32, 32, 16), np.uint8)
     frames[:27] = cells[9:36]
     return palette[20:52] + frames.reshape(4, 8, 32, 16).swapaxes(1, 2).tobytes()
+
+
+# --- pads of the page CONTROLLER SETUP of the service menu ---
+
+def pads(disc):
+    """The two pads of the KEY CONFIGURATION page of Tekken 3, at the size that they have there, for a screen of 512 x 240:
+    200 x 68 dots each. Number 0 is transparent. Nothing if they are not found: the page works without them."""
+    code = disc.file(10)                                        # menus: the pictures of the options are an archive
+    for start in range(0, len(code) - 20, 4):
+        if struct.unpack_from("<II", code, start) == (2, 20) and code[start + 20:start + 24] != bytes(4):
+            try:
+                tims = [tekken3_disc.lz_decode(tekken3_disc.archive_member(code, k, start)) for k in (0, 1)]
+            except (IndexError, ValueError, struct.error):
+                continue                                        # two numbers that look like the head of an archive
+            if all(len(tim) == 20128 and tim[0] == 0x10 for tim in tims):
+                break
+    else:
+        print("  no picture of the pads on this disc: the page CONTROLLER SETUP will do without")
+        return b""
+    palettes, images = b"", b""
+    for tim in tims:
+        palette, dots = _picture8(tim, 144, 136)
+        colours = palette[dots]
+        image = resize(_rgb(colours), 200, 68, LANCZOS)
+        opaque = resize((colours[..., None] != 0) * 255, 200, 68, BILINEAR)[..., 0] >= 128
+        colours, dots = quantize(np.where(opaque[..., None], image, 0), 255)
+        palette = np.zeros(256, "<u2")
+        palette[1:1 + len(colours)] = np.maximum(_rgb15(colours, 4), 0x0421)
+        palettes += palette.tobytes()
+        images += np.where(opaque, dots + 1, 0).astype(np.uint8).tobytes()
+    return palettes + images
 
 
 # --- names ---

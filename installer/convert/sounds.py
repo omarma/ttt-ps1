@@ -132,7 +132,7 @@ def sounds_of_moves(program, voices):
                     out |= script(c & 0xFFF)
         return {e for e in out if 0 < e < ENTRIES}
 
-    return [asked({mic[t][k] for k in own[t].union(*suffered[t])}) for t in range(guests.TABLES)]
+    return [asked({mic[t][k] for k in set().union(*own[t], *suffered[t])}) for t in range(guests.TABLES)]
 
 
 def voice_of(program, table, v):

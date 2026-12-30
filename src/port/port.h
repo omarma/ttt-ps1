@@ -10,6 +10,8 @@ typedef short s16;
 typedef unsigned int u32;
 typedef int s32;
 
+#include "rules.h"
+
 /* PS1 hardware registers (volatile: every access is emitted in order). */
 #define HW8(a)  (*(volatile u8 *)(a))
 #define HW16(a) (*(volatile u16 *)(a))
@@ -79,14 +81,18 @@ void snd_poll_hw_ports(void);
 /* --- Internal port modules. */
 extern u8 h8_ram[0x4000];
 
-/* Buttons of the pads (fake_h8.c), a pair for the two players: at the last frame; forced from outside the program,
- * for tests (always 0 in the game); left stick forced likewise, x | y << 8, 0 = none. */
+/* Buttons of the pads (fake_h8.c), two pads in each: at the last frame; forced from outside the program, for tests
+ * (always 0 in the game); left stick forced likewise, x | y << 8, 0 = none. */
 struct h8_state {
     u16 prev[2];
     u16 forced[2];
     u16 forced_stick[2];
 };
-extern struct h8_state h8_state;
+extern struct h8_state h8_state[2];
+static inline u32 pads_held(void)
+{
+    return h8_state[0].prev[0] | h8_state[0].prev[1] | h8_state[1].prev[0] | h8_state[1].prev[1];
+}
 
 /* Pads (fake_h8.c). Buttons as in h8_state: 1 = pressed. */
 #define PAD_UP      0x0010
@@ -106,9 +112,24 @@ struct pad_state {
     u16 buttons;
     u8 small_t, big_t, big; /* motors: frames left, strength of the big one */
 };
-extern struct pad_state pads[2];
+#define PADS        4       /* ports 1 and 2, or A to D of a multitap in port 1 */
+extern struct pad_state pads[PADS];
+enum { TAP_NONE, TAP_SLOTS, TAP_LONG };     /* no multitap; its pads read one by one; all in one packet */
+extern u8 pad_tap;
 extern u8 pad_vibration, pad_service_hold;
-void pad_rumble(s32 port, s32 small, s32 big, s32 frames);
+/* Buttons of the fights: for each player, the buttons of each of the five moves, in the order of the word of the System 12
+ * (left punch, right punch, Tag, left kick, right kick). A move can have several buttons, a button several moves.
+ * pad_word[] has the original ones, after Start and the directions. pad_buttons holds the choice ^ the original ones: 0,
+ * also in a save without them, is no change. */
+#define PAD_MOVES   5
+#define PAD_MOVE(k) pad_word[6 + (k)]
+#define PAD_STICKS  0x0006          /* L3 and R3: only on a DualShock in analog mode */
+#define PAD_FACES   0xFF00          /* the buttons that every pad has: a move always keeps one of them */
+extern const u16 pad_word[6 + PAD_MOVES];
+extern u16 pad_buttons[2][PAD_MOVES];
+void pad_rumble(s32 pad, s32 small, s32 big, s32 frames);
+s32 port_side_pad(s32 side);
+char *port_seat_name(s32 side, s32 mate);
 s32 port_service_asked(void);
 #define eeprom (h8_ram + 0x1900)        /* 0xB00 bytes, between the sounds (0x18C0) and the ports of the cabinet
                                          * (0x3000) */
@@ -116,7 +137,9 @@ void halfwords_to_bytes(u8 *dst, u32 src, s32 len);
 
 /* Memory card (card.c), in the overlay of the title screen. */
 #define CARD_ENTRY(n) n##__ovl
-#define CARD_OPTS 8
+#define CARD_OPTS 32
+#define CARD_OPTS_SUMMED 8          /* those of v1.0.0, which leaves 0 in the next ones */
+#define CARD_OPTS_BUTTONS 12        /* pad_buttons; before it, the buttons in the form of a test version */
 #define SCREEN_SHIFT_MAX 8          /* lines */
 extern s8 screen_shift;             /* frame_queue.c: picture lower (> 0) or higher on the television */
 enum { CARD_NONE, CARD_UNFORMATTED, CARD_FULL, CARD_EMPTY, CARD_READY, CARD_LOADED, CARD_SAVED, CARD_OTHER,
@@ -129,7 +152,6 @@ s32 port_card_load(void);               /* thunk: for the resident code */
 s32 CARD_ENTRY(eep_record0_load)(void);
 s32 CARD_ENTRY(eep_record1_load)(void);
 s32 CARD_ENTRY(eep_record2_load)(void);
-void settings_apply(void);              /* service.c: settings block -> variables of the game */
 
 void vram_init(void);
 void pads_read_ahead(void);              /* fake_h8.c */
@@ -166,24 +188,32 @@ void port_watch_start(void);    /* watchdog.c: VSync callback of the game, wrapp
 #define SPU_CD_BASE     0x5A000u
 void spu_store_write(u32 addr, const void *src, u32 bytes);  /* spu_store.c */
 void spu_store_write_late(u32 addr, const void *src, u32 bytes);
-void spu_store_read_once(u32 addr, void *dst, u32 bytes);
+void spu_store_begun(void);
+void spu_store_write_sure(u32 addr, const void *src, u32 bytes);
 s32 spu_store_read(u32 addr, void *dst, u32 bytes);     /* 0: unreadable, dst is not to be used */
 void spu_sound_init(void);              /* boot: voices off, main volume up */
 void spu_music_volume(s32 on);
 void cd_music_step(void);               /* cdrom.c, once per frame */
+void cd_music_start(void);              /* the same: the music now, once the loading is over */
+void ovl_match_end(void);               /* ovl.c: the code of the fight and of its end, just before that */
+void ovl_read(const u32 *at, void *dst);        /* the same: a piece of the overlay file */
 /* Pieces of files copied side by side in RANGE.BIN, in the order of reading (installer/convert/disc.py): one pack
  * per overlay (its number), then these. cd_pack() (cdrom.c) makes one current; nothing depends on it but the time. */
 #define CD_PACK_BOOT        8
 #define CD_PACK_END         9           /* match_load(), after the fighters and their animations */
 #define CD_PACK_STAGES      10
 #define CD_PACK_FIGHTERS    25          /* + Player.charno */
-#define CD_PACKS            (CD_PACK_FIGHTERS + 124)
+#define CD_PACK_FINE        (CD_PACK_FIGHTERS + 124)    /* 15: the finer scenery of 1 ON 1 */
+#define CD_PACKS            (CD_PACK_FINE + 15)
 void cd_pack(u32 n);
-void cd_pack_ahead(u32 n, s32 start);
 const u8 *lz4_unpack(const u8 *src, u8 *dst, u32 size);   /* lz4.c, overlay MATCH */
 void cd_rings_hold(u32 top);            /* cdrom.c: no read-ahead below that sound RAM address */
 extern u32 animc_spill_end;             /* anims_curves.c: end of the animations in sound RAM */
-extern u8 animc_tables[2][2];           /* move tables of the two sides */
+#define PLACES          5u
+extern u8 match_tables[PLACES], match_places;           /* moves_set.c: move tables of the match */
+extern u8 match_styles;                 /* unknown.c: 1 + side of the last opponent if she changes style, else 0 */
+void unknown_styles_place(void);
+u32 place_tie(u32 i, u32 j);
 void sound_step(void);                  /* sounds.c, once per frame */
 void sound_match_load(void);
 void sound_release(void);
@@ -201,9 +231,14 @@ extern u8 sound_effects, sound_music, sound_mono;       /* levels 0 to SOUND_LEV
 void spu_store_selftest(u32 *buf);      /* boot: sound RAM pattern written and read back */
 void port_watch_report(u32 bgr, u32 a, u32 b, u32 c, u32 d, u32 e);   /* watchdog.c: five lines, then stop */
 int port_display_is_368(void);
+int port_view_width(void);               /* 368 in the matches, 512 elsewhere */
+extern u8 vram_raw;
 void port_gte_512_push(void);
 void port_gte_512_pop(void);
 void port_scale_ui_ot(u32 *ui_ot_head, u32 *bg_ot_head);
+#include "ui_keep.h"
+void port_ui_scale(u32 *list, u32 end);
+#define PORT_UI_SCALED  0x80000000u     /* texture page word of a quad that is not to be scaled any more (life_bars.c) */
 void port_srcx(void *start, void *end, int words);
 int walk(u32 *list);
 int dws(RECT *r, u32 *p);
@@ -228,5 +263,6 @@ u32 menu_poly(u32 page, u32 v);
 #define CREDITS_LIST    40u             /* moves or animations of a replay of the end credits (16 seen) */
 struct credits_list { u32 n, v[CREDITS_LIST]; };
 void OVL_ENTRY(credits_anims_load)(const struct credits_list *l);       /* anims_curves.c */
+void OVL_ENTRY(spu_store_read_once)(u32 addr, void *dst, u32 bytes);   /* spu_store.c */
 
 #endif

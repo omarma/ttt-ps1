@@ -117,22 +117,6 @@ static inline __attribute__((always_inline)) void long_mul(const s32 *t, const s
         d_[4] = (r).w4; \
     } while (0)
 
-/* r = a x b, 32-bit translation of b */
-void *port_CompMatrixLV(const void *a, const void *b, void *r)
-{
-    struct rot m;
-    s32 x, y, z;
-
-    LOAD_ROT(a);
-    m = rot_mul(columns(b));
-    long_mul((const s32 *)b + 5, (const s32 *)a + 5, &x, &y, &z);
-    STORE_ROT(m, r);
-    ((s32 *)r)[5] = x;
-    ((s32 *)r)[6] = y;
-    ((s32 *)r)[7] = z;
-    return r;
-}
-
 /* r = a x b, 16-bit translation of b */
 void *port_CompMatrix(const void *a, const void *b, void *r)
 {
